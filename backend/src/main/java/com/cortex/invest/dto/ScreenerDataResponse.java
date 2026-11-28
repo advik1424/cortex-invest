@@ -153,6 +153,7 @@ public class ScreenerDataResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class WhyFallingAnalysis {
+        private String regime;
         private String clarification;
         private String directVerdict;
         private List<String> primaryDrivers;

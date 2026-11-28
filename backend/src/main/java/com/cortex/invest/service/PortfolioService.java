@@ -1,8 +1,6 @@
 package com.cortex.invest.service;
 
-import com.cortex.invest.dto.DiscussStockRequest;
-import com.cortex.invest.dto.DiscussStockResponse;
-import com.cortex.invest.dto.PortfolioDiagnoseResponse;
+import com.cortex.invest.dto.*;
 import com.cortex.invest.model.PortfolioHolding;
 import com.cortex.invest.repository.PortfolioRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,6 +25,7 @@ public class PortfolioService {
     private final PortfolioRepository portfolioRepository;
     private final MarketDataService marketDataService;
     private final GeminiService geminiService;
+    private final DualEngineRadarService dualEngineRadarService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public List<PortfolioHolding> getAllHoldings(String userEmail) {
@@ -108,6 +107,12 @@ public class PortfolioService {
         if (holdings.isEmpty()) {
             return PortfolioDiagnoseResponse.builder()
                     .healthScore(0)
+                    .healthGrade("PORTFOLIO EMPTY")
+                    .weightedRoe(0.0)
+                    .weightedDebtToEquity(0.0)
+                    .totalDeployCash(0.0)
+                    .totalHarvestCash(0.0)
+                    .totalSalvageCash(0.0)
                     .concentrationRiskAssessment("Your portfolio is currently empty. Add stocks to trigger a comprehensive AI health diagnosis.")
                     .stressTestSummary("No active positions to stress test.")
                     .categorizedHoldings(List.of())
@@ -115,32 +120,25 @@ public class PortfolioService {
                     .build();
         }
 
+        // Run deep institutional audit directly (AdvikSSS.gs parity)
+        PortfolioAuditResponse audit = dualEngineRadarService.auditPortfolio(holdings);
+
         StringBuilder basketInfo = new StringBuilder();
-        double totalCapital = 0;
-        double totalPnlVal = 0;
-
-        for (PortfolioHolding h : holdings) {
-            double invested = h.getAvgBuyPrice() * h.getQuantity();
-            double current = h.getCurrentMarketPrice() * h.getQuantity();
-            double pnl = current - invested;
-            double pnlPct = invested > 0 ? (pnl / invested) * 100 : 0;
-            totalCapital += invested;
-            totalPnlVal += pnl;
-
-            basketInfo.append(String.format("Ticker: %s, Sector: %s, Invested: %.1f, Current: %.1f, PnL: %.1f%%\n",
-                    h.getTicker(), h.getSector(), invested, current, pnlPct));
+        for (PortfolioAuditItemDto item : audit.getAuditedHoldings()) {
+            basketInfo.append(String.format("Ticker: %s, Sector: %s, Invested: ₹%.1f, Current: ₹%.1f, PnL: %+.1f%%, Weight: %.1f%%, ROE: %.1f%%, D/E: %.2f, 200SMA-Dist: %+.1f%%, Rec: %s\n",
+                    item.getSymbol(), item.getSector(), item.getInvestedAmount(), item.getCurrentValue(),
+                    item.getPnlPercentage(), item.getWeightPct(), item.getRoe(), item.getDebtToEquity(),
+                    item.getDist200SmaPct(), item.getSystemRecommendation()));
         }
 
-        double totalPnlPct = totalCapital > 0 ? (totalPnlVal / totalCapital) * 100.0 : 0.0;
-
         String systemPrompt = """
-            You are the Chief Investment Officer analyzing a client's real investment basket.
+            You are the Chief Investment Officer analyzing a client's real investment basket using the AdvikSSS.gs institutional methodology.
             Diagnose the basket for:
-            1. Overall Portfolio Health Score (0-100).
+            1. Overall Portfolio Health Score (0-100) and Health Grade.
             2. Sector Concentration & Risk Assessment.
-            3. Stress Test: Expected impact of an 8% market correction.
+            3. Stress Test: Expected impact of an 8% broad market correction.
             4. Categorize each holding into Compounder, Cyclical, or Dead Capital with specific action (HOLD, ADD, TRIM, EXIT).
-            5. Actionable Rebalancing Blueprint.
+            5. Actionable 4-step Rebalancing Blueprint.
             
             Return ONLY raw valid JSON (no markdown fences, no code blocks):
             {
@@ -160,23 +158,34 @@ public class PortfolioService {
             """;
 
         String aiResponse = geminiService.callGeminiText(systemPrompt, basketInfo.toString());
-        return parseOrSimulatePortfolio(holdings, aiResponse);
+        return parseOrSimulatePortfolio(holdings, aiResponse, audit);
     }
 
-    private PortfolioDiagnoseResponse parseOrSimulatePortfolio(List<PortfolioHolding> holdings, String rawAi) {
+    private PortfolioDiagnoseResponse parseOrSimulatePortfolio(List<PortfolioHolding> holdings, String rawAi, PortfolioAuditResponse audit) {
+        List<PortfolioDiagnoseResponse.StockDiagnosis> diagnosisList = new ArrayList<>();
+        Map<String, PortfolioAuditItemDto> auditMap = new HashMap<>();
+        for (PortfolioAuditItemDto item : audit.getAuditedHoldings()) {
+            auditMap.put(item.getSymbol().toUpperCase().trim(), item);
+        }
+
         if (rawAi != null) {
             try {
                 String cleaned = rawAi.replaceAll("```json", "").replaceAll("```", "").trim();
                 JsonNode root = objectMapper.readTree(cleaned);
 
-                List<PortfolioDiagnoseResponse.StockDiagnosis> list = new ArrayList<>();
                 if (root.has("categorizedHoldings")) {
                     root.path("categorizedHoldings").forEach(n -> {
-                        list.add(PortfolioDiagnoseResponse.StockDiagnosis.builder()
-                                .ticker(n.path("ticker").asText())
-                                .category(n.path("category").asText("Compounder"))
-                                .diagnosisReason(n.path("diagnosisReason").asText())
-                                .recommendation(n.path("recommendation").asText("HOLD"))
+                        String sym = n.path("ticker").asText().toUpperCase().trim();
+                        PortfolioAuditItemDto item = auditMap.get(sym);
+                        diagnosisList.add(PortfolioDiagnoseResponse.StockDiagnosis.builder()
+                                .ticker(sym)
+                                .category(n.path("category").asText(item != null && item.getFundamentalHealth().contains("RED FLAG") ? "Dead Capital" : "Compounder"))
+                                .diagnosisReason(n.path("diagnosisReason").asText(item != null ? item.getActionPlan() : "Institutional holding analysis."))
+                                .recommendation(n.path("recommendation").asText(item != null ? item.getSystemRecommendation() : "HOLD"))
+                                .weightPct(item != null ? item.getWeightPct() : 0.0)
+                                .actionCash(item != null ? item.getActionCash() : 0.0)
+                                .actionQtyStr(item != null ? item.getActionQtyStr() : "-")
+                                .newEstimatedAvgPrice(item != null ? item.getNewEstimatedAvgPrice() : 0.0)
                                 .build());
                     });
                 }
@@ -186,127 +195,86 @@ public class PortfolioService {
                     root.path("rebalancingBlueprint").forEach(b -> blueprint.add(b.asText()));
                 }
 
-                return PortfolioDiagnoseResponse.builder()
-                        .healthScore(root.path("healthScore").asInt(74))
-                        .concentrationRiskAssessment(root.path("concentrationRiskAssessment").asText())
-                        .stressTestSummary(root.path("stressTestSummary").asText())
-                        .categorizedHoldings(list)
-                        .rebalancingBlueprint(blueprint)
-                        .build();
+                if (!diagnosisList.isEmpty()) {
+                    return PortfolioDiagnoseResponse.builder()
+                            .healthScore(root.path("healthScore").asInt(audit.getHealthScore()))
+                            .healthGrade(audit.getHealthGrade())
+                            .weightedRoe(audit.getWeightedRoe())
+                            .weightedDebtToEquity(audit.getWeightedDebtToEquity())
+                            .concentrationRiskAssessment(root.path("concentrationRiskAssessment").asText(audit.getMaxSectorConcentration()))
+                            .stressTestSummary(root.path("stressTestSummary").asText(String.format("Under an 8%% broad index correction, this basket is modelled to draw down by approximately -%.1f%% based on %s above 200-SMA and %d red flags.",
+                                    Math.round(8.0 * (audit.getAbove200SmaPercentage() >= 70.0 ? 0.72 : 1.15) * 10.0) / 10.0, audit.getAbove200SmaPercentage() + "%", audit.getRedFlagCount())))
+                            .totalDeployCash(audit.getTotalDeployCash())
+                            .totalHarvestCash(audit.getTotalHarvestCash())
+                            .totalSalvageCash(audit.getTotalSalvageCash())
+                            .categorizedHoldings(diagnosisList)
+                            .rebalancingBlueprint(!blueprint.isEmpty() ? blueprint : buildDefaultBlueprint(audit))
+                            .build();
+                }
             } catch (Exception e) {
                 log.warn("Failed to parse portfolio AI JSON: {}", e.getMessage());
             }
         }
 
-        // Calculate actual sector distribution dynamically
-        double totalCapital = 0;
-        double totalCurrentVal = 0;
-        for (PortfolioHolding h : holdings) {
-            totalCapital += (h.getAvgBuyPrice() != null ? h.getAvgBuyPrice() : 0) * (h.getQuantity() != null ? h.getQuantity() : 0);
-            totalCurrentVal += (h.getCurrentMarketPrice() != null ? h.getCurrentMarketPrice() : 0) * (h.getQuantity() != null ? h.getQuantity() : 0);
-        }
-        double totalPnlVal = totalCurrentVal - totalCapital;
-        double totalPnlPct = totalCapital > 0 ? (totalPnlVal / totalCapital) * 100.0 : 0.0;
+        // Deterministic Institutional Diagnostics Fallback (AdvikSSS.gs parity)
+        for (PortfolioAuditItemDto item : audit.getAuditedHoldings()) {
+            String cat = item.getFundamentalHealth().contains("RED FLAG") ? "Dead Capital"
+                    : (item.getRoe() >= 14.0 ? "Compounder" : "Cyclical");
 
-        Map<String, Double> sectorTotals = new HashMap<>();
-        PortfolioHolding worstHolding = null;
-        PortfolioHolding bestHolding = null;
-        double maxLoss = 0;
-        double maxGain = 0;
-
-        List<PortfolioDiagnoseResponse.StockDiagnosis> list = new ArrayList<>();
-        for (PortfolioHolding h : holdings) {
-            double inv = h.getAvgBuyPrice() * h.getQuantity();
-            double cur = h.getCurrentMarketPrice() * h.getQuantity();
-            double pnl = cur - inv;
-            double pnlPct = inv > 0 ? (pnl / inv) * 100.0 : 0.0;
-
-            sectorTotals.merge(h.getSector() != null ? h.getSector() : "Diversified", cur, Double::sum);
-
-            if (pnlPct < maxLoss) {
-                maxLoss = pnlPct;
-                worstHolding = h;
-            }
-            if (pnlPct > maxGain) {
-                maxGain = pnlPct;
-                bestHolding = h;
-            }
-
-            String cat;
-            String rec;
-            String reason;
-
-            if (pnlPct < -15.0) {
-                cat = "Dead Capital";
-                rec = "EXIT & TAX HARVEST";
-                reason = String.format("Holding is underperforming benchmark with a %+.1f%% drawdown. Capital efficiency dictates liquidating to prevent further capital erosion.", pnlPct);
-            } else if (pnlPct >= 20.0) {
-                cat = "Compounder";
-                rec = "HOLD & TRAIL SL";
-                reason = String.format("Strong leadership performer with %+.1f%% return. Structural compounding is active; trail stop loss to lock gains.", pnlPct);
-            } else if (pnlPct >= 0.0) {
-                cat = "Compounder";
-                rec = "ACCUMULATE ON DIPS";
-                reason = String.format("Constructive price structure up %+.1f%%. Healthy accumulation; add incrementally on market pullbacks.", pnlPct);
-            } else {
-                cat = "Cyclical";
-                rec = "MONITOR SUPPORT";
-                reason = String.format("Minor drawdown of %+.1f%% within standard volatility bands. Maintain stop loss discipline before adding fresh capital.", pnlPct);
-            }
-
-            list.add(PortfolioDiagnoseResponse.StockDiagnosis.builder()
-                    .ticker(h.getTicker())
+            diagnosisList.add(PortfolioDiagnoseResponse.StockDiagnosis.builder()
+                    .ticker(item.getSymbol())
                     .category(cat)
-                    .diagnosisReason(reason)
-                    .recommendation(rec)
+                    .diagnosisReason(item.getActionPlan())
+                    .recommendation(item.getSystemRecommendation())
+                    .weightPct(item.getWeightPct())
+                    .actionCash(item.getActionCash())
+                    .actionQtyStr(item.getActionQtyStr())
+                    .newEstimatedAvgPrice(item.getNewEstimatedAvgPrice())
                     .build());
         }
 
-        // Dynamically identify highest concentrated sector
-        String topSector = "Diversified";
-        double topSectorVal = 0;
-        for (Map.Entry<String, Double> entry : sectorTotals.entrySet()) {
-            if (entry.getValue() > topSectorVal) {
-                topSectorVal = entry.getValue();
-                topSector = entry.getKey();
-            }
-        }
-        double topSectorPct = totalCapital > 0 ? (topSectorVal / totalCapital) * 100.0 : 0.0;
-
-        int dynamicHealthScore = Math.min(95, Math.max(45, (int) Math.round(75 + (totalPnlPct * 0.4) - (topSectorPct > 40 ? 12 : 0))));
-        double modelledDrawdown = Math.round((8.0 * (totalPnlPct >= 0 ? 0.72 : 1.15)) * 10.0) / 10.0;
-
-        List<String> dynamicBlueprint = new ArrayList<>();
-        if (worstHolding != null && maxLoss < -10.0) {
-            dynamicBlueprint.add(String.format("Trim or exit underperforming allocation in %s (%+.1f%%) and reallocate proceeds into higher relative strength compounders.",
-                    worstHolding.getTicker(), maxLoss));
-        } else {
-            dynamicBlueprint.add("Maintain balanced core positions with strict trailing stop-loss triggers across all holdings.");
-        }
-
-        if (bestHolding != null && maxGain > 20.0) {
-            dynamicBlueprint.add(String.format("Protect unrealized gains in outperformer %s (%+.1f%%) by locking 25%% profit or trailing stop-loss near dynamic support.",
-                    bestHolding.getTicker(), maxGain));
-        } else {
-            dynamicBlueprint.add("Reinvest quarterly dividends and dry powder cash into Stage-2 breakout leaders.");
-        }
-
-        if (topSectorPct > 35.0) {
-            dynamicBlueprint.add(String.format("Sector concentration in %s is currently %.1f%% of total capital. Consider diversifying into defensive sectors to lower volatility.",
-                    topSector, topSectorPct));
-        } else {
-            dynamicBlueprint.add("Sector diversification is well-balanced across commercial, financial, and industrial segments.");
-        }
-
         return PortfolioDiagnoseResponse.builder()
-                .healthScore(dynamicHealthScore)
-                .concentrationRiskAssessment(String.format("Total portfolio capital of ₹%.0f distributed across %d sectors. Largest exposure is in %s (%.1f%%).",
-                        totalCapital, sectorTotals.size(), topSector, topSectorPct))
-                .stressTestSummary(String.format("Under an 8%% broad index correction, this basket is modelled to draw down by approximately -%.1f%% based on current holding beta.",
-                        modelledDrawdown))
-                .categorizedHoldings(list)
-                .rebalancingBlueprint(dynamicBlueprint)
+                .healthScore(audit.getHealthScore())
+                .healthGrade(audit.getHealthGrade())
+                .weightedRoe(audit.getWeightedRoe())
+                .weightedDebtToEquity(audit.getWeightedDebtToEquity())
+                .concentrationRiskAssessment(String.format("Total portfolio capital of ₹%,.0f across %d stocks. Sector Exposure: %s.",
+                        audit.getTotalInvested(), audit.getTotalStocksAudited(), audit.getMaxSectorConcentration()))
+                .stressTestSummary(String.format("Under an 8%% broad index correction, this basket is modelled to draw down by approximately -%.1f%% based on %.1f%% above 200-SMA and %d red flags.",
+                        Math.round(8.0 * (audit.getAbove200SmaPercentage() >= 70.0 ? 0.72 : 1.15) * 10.0) / 10.0,
+                        audit.getAbove200SmaPercentage(), audit.getRedFlagCount()))
+                .totalDeployCash(audit.getTotalDeployCash())
+                .totalHarvestCash(audit.getTotalHarvestCash())
+                .totalSalvageCash(audit.getTotalSalvageCash())
+                .categorizedHoldings(diagnosisList)
+                .rebalancingBlueprint(buildDefaultBlueprint(audit))
                 .build();
+    }
+
+    private List<String> buildDefaultBlueprint(PortfolioAuditResponse audit) {
+        List<String> bp = new ArrayList<>();
+        if (audit.getTotalDeployCash() != null && audit.getTotalDeployCash() > 0) {
+            bp.add(String.format("Deploy Tranche capital of ₹%,.0f across quality compounders trading at deep 200 SMA support floors.", audit.getTotalDeployCash()));
+        } else {
+            bp.add("Maintain core positions with staged Tranche buy orders reserved for 200 SMA dips.");
+        }
+
+        if (audit.getTotalHarvestCash() != null && audit.getTotalHarvestCash() > 0) {
+            bp.add(String.format("Harvest profit of ₹%,.0f by trimming 25%% allocation on parabolic overheated holdings.", audit.getTotalHarvestCash()));
+        } else {
+            bp.add("Let compounding winners run above 200 SMA with dynamic trailing stop loss triggers.");
+        }
+
+        if (audit.getTotalSalvageCash() != null && audit.getTotalSalvageCash() > 0) {
+            bp.add(String.format("Salvage ₹%,.0f by liquidating high-debt or loss-making red flag holdings to eliminate capital destruction risk.", audit.getTotalSalvageCash()));
+        } else {
+            bp.add("Zero balance sheet red flags detected. Sovereign and monopoly moat foundation is intact.");
+        }
+
+        bp.add(String.format("Portfolio Risk: %s. Rebalance individual weights to remain strictly within the 20%% single-stock concentration ceiling.",
+                audit.getMaxSectorConcentration() != null ? audit.getMaxSectorConcentration() : "DIVERSIFIED"));
+
+        return bp;
     }
 
     public PortfolioDiagnoseResponse runPortfolioDiagnosis() {

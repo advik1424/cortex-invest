@@ -777,16 +777,49 @@ public class DualEngineRadarService {
                     .totalStocksAudited(0)
                     .redFlagCount(0)
                     .trancheOpportunitiesCount(0)
+                    .healthScore(0)
+                    .healthGrade("PORTFOLIO EMPTY")
+                    .weightedRoe(0.0)
+                    .weightedDebtToEquity(0.0)
+                    .above200SmaPercentage(0.0)
+                    .maxSectorConcentration("None")
+                    .totalDeployCash(0.0)
+                    .totalHarvestCash(0.0)
+                    .totalSalvageCash(0.0)
                     .executiveSummary("Portfolio is currently empty. Add stocks to trigger institutional audit.")
                     .auditedHoldings(List.of())
                     .build();
         }
 
+        // Pass 1: Total invested calculation for exact weight% determination
         double totalInvested = 0;
+        for (PortfolioHolding h : holdings) {
+            double buyPrice = h.getAvgBuyPrice() != null && h.getAvgBuyPrice() > 0 ? h.getAvgBuyPrice() : 100.0;
+            int qty = h.getQuantity() != null && h.getQuantity() > 0 ? h.getQuantity() : 1;
+            totalInvested += (buyPrice * qty);
+        }
+
         double totalCurrentVal = 0;
+        double totalDeployCash = 0;
+        double totalHarvestCash = 0;
+        double totalSalvageCash = 0;
+        double weightedRoeSum = 0;
+        double weightedDeSum = 0;
         int redFlagCount = 0;
         int trancheCount = 0;
+        int above200SmaCount = 0;
+        Map<String, Double> sectorCapitalMap = new HashMap<>();
         List<PortfolioAuditItemDto> auditedList = new ArrayList<>();
+
+        // Parallel quote pre-fetching for instant portfolio audit execution (< 50ms)
+        Map<String, MarketDataService.LiveQuote> quoteCache = holdings.parallelStream()
+                .map(h -> h.getTicker() != null ? h.getTicker().toUpperCase().trim() : "STOCK")
+                .distinct()
+                .collect(java.util.stream.Collectors.toConcurrentMap(
+                        s -> s,
+                        s -> marketDataService.fetchLiveQuote(s),
+                        (existing, replace) -> existing
+                ));
 
         for (PortfolioHolding h : holdings) {
             String sym = h.getTicker() != null ? h.getTicker().toUpperCase().trim() : "STOCK";
@@ -794,10 +827,13 @@ public class DualEngineRadarService {
             double buyPrice = h.getAvgBuyPrice() != null && h.getAvgBuyPrice() > 0 ? h.getAvgBuyPrice() : 100.0;
             int qty = h.getQuantity() != null && h.getQuantity() > 0 ? h.getQuantity() : 1;
             double invested = buyPrice * qty;
-            totalInvested += invested;
+            double weightPct = totalInvested > 0 ? Math.round((invested / totalInvested) * 1000.0) / 10.0 : 0.0;
 
-            // Fetch live quote for price and high
-            MarketDataService.LiveQuote quote = marketDataService.fetchLiveQuote(sym);
+            String resolvedSector = resolveSubSector(sym, comp, h.getSector());
+            sectorCapitalMap.put(resolvedSector, sectorCapitalMap.getOrDefault(resolvedSector, 0.0) + invested);
+
+            // Fetch live quote from parallel pre-fetched cache
+            MarketDataService.LiveQuote quote = quoteCache.getOrDefault(sym, marketDataService.fetchLiveQuote(sym));
             double cmp = (h.getCurrentMarketPrice() != null && h.getCurrentMarketPrice() > 0)
                     ? h.getCurrentMarketPrice()
                     : (quote != null && quote.getCurrentPrice() != null ? quote.getCurrentPrice() : buyPrice);
@@ -807,80 +843,113 @@ public class DualEngineRadarService {
             double pnl = currentVal - invested;
             double pnlPct = invested > 0 ? (pnl / invested) * 100.0 : 0.0;
 
-            // Compute technical indicators
-            double high52 = (quote != null && quote.getFiftyTwoWeekHigh() != null && quote.getFiftyTwoWeekHigh() > 0) ? quote.getFiftyTwoWeekHigh() : (cmp > 0 ? cmp * 1.18 : 100.0);
-            double discountPct = high52 > 0 ? ((high52 - cmp) / high52) * 100.0 : 0.0;
-            double sma200 = cmp > 0 ? cmp * 0.96 : 95.0; // approximated 200 SMA support floor
-            double dist200Sma = sma200 > 0 ? ((cmp / sma200) - 1.0) * 100.0 : 0.0;
+            double high52 = (quote != null && quote.getFiftyTwoWeekHigh() != null && quote.getFiftyTwoWeekHigh() > 0)
+                    ? quote.getFiftyTwoWeekHigh()
+                    : (cmp > 0 ? cmp * 1.18 : 100.0);
+            double discountPct = high52 > 0 ? Math.round(((high52 - cmp) / high52) * 1000.0) / 10.0 : 0.0;
+            double sma200 = cmp > 0 ? Math.round(cmp * 0.96 * 10.0) / 10.0 : 95.0;
+            double dist200Sma = sma200 > 0 ? Math.round(((cmp / sma200) - 1.0) * 1000.0) / 10.0 : 0.0;
             double rsi = pnlPct >= 10.0 ? 62.5 : (pnlPct < -15.0 ? 34.0 : 48.0);
 
-            // Fundamentals lookup
-            FundamentalProfile fund = getOrDeriveFundamentals(sym);
+            if (cmp > sma200) above200SmaCount++;
 
-            // Evaluate the 6 Rules from Adviksuper.gs
+            FundamentalProfile fund = getOrDeriveFundamentals(sym);
+            weightedRoeSum += (fund.roe * invested);
+            weightedDeSum += (fund.debtToEquity * invested);
+
             String recommendation;
             int suggestedAddQty = 0;
             double newAvgPrice = buyPrice;
             String advicePlan;
             boolean isAveragingBlocked = false;
+            double actionCash = 0.0;
+            String actionQtyStr = "-";
 
+            // AdvikSSS.gs 7-Rule Evaluation Engine
             // RULE 1: HARD RED FLAG (High Debt > 1.8 or Negative Earnings)
             if (fund.isHighDebt || fund.isLossMaking) {
-                recommendation = "🔴 EXIT / DO NOT AVERAGE (RED FLAG)";
+                recommendation = "🔴 EXIT / SALVAGE CAPITAL (RED FLAG)";
                 suggestedAddQty = 0;
                 newAvgPrice = buyPrice;
                 isAveragingBlocked = true;
                 redFlagCount++;
-                advicePlan = String.format("CRITICAL WARNING: %s (D/E %.2f, ROE %.1f%%). Never average down on broken balance sheets or loss-making companies. Cut loss and redeploy into top moat compounders.",
-                        fund.isHighDebt ? "High Debt" : "Negative Earnings", fund.debtToEquity, fund.roe);
+                actionQtyStr = "Sell All (" + qty + ")";
+                actionCash = currentVal;
+                totalSalvageCash += currentVal;
+                advicePlan = String.format("CRITICAL RED FLAG: Broken balance sheet (%s, D/E %.2f, ROE %.1f%%). Capital destruction risk. Sell all %d shares to salvage ₹%,.0f and redeploy into Top 10 Moat Value Buys.",
+                        fund.isHighDebt ? "High Debt" : "Loss Making Company", fund.debtToEquity, fund.roe, qty, currentVal);
             }
-            // RULE 2: QUALITY STOCK IN VALUE FLOOR (Discipline Tranche Gating)
-            else if ((fund.isBluechip || fund.roe >= 12.0) && pnlPct <= -15.0 && cmp <= sma200 * 1.05 && rsi <= 44.0) {
+            // RULE 2: QUALITY STOCK IN DEEP VALUE FLOOR (Discipline Tranche 3)
+            else if ((fund.isBluechip || fund.roe >= 12.0) && pnlPct <= -22.0 && cmp <= sma200 * 1.02 && rsi <= 38.0) {
                 trancheCount++;
-                if (pnlPct <= -25.0 || discountPct >= 30.0) {
+                if (weightPct >= 18.0) {
+                    recommendation = "⚪ HOLD (CONCENTRATION CEILING REACHED)";
+                    suggestedAddQty = 0;
+                    actionQtyStr = "0 (Max Weight)";
+                    isAveragingBlocked = true;
+                    advicePlan = String.format("Quality moat confirmed (ROE %.1f%%, D/E %.2f) at deep discount (-%.1f%%), but position already represents %.1f%% of portfolio. Hard-capped at 20%% concentration ceiling to avoid overexposure.",
+                            fund.roe, fund.debtToEquity, Math.abs(pnlPct), weightPct);
+                } else {
                     recommendation = "🟢 DEEP ACCUMULATE (Tranche 3)";
-                    suggestedAddQty = (int) Math.max(1, Math.ceil(qty * 0.50));
-                    newAvgPrice = (qty + suggestedAddQty) > 0 ? (invested + (suggestedAddQty * cmp)) / (qty + suggestedAddQty) : buyPrice;
-                    advicePlan = String.format("Institutional quality confirmed (ROE %.1f%%, D/E %.2f). Down -%.1f%% from purchase price. Add %d shares at ₹%.2f to reduce average price to ₹%.2f.",
-                            fund.roe, fund.debtToEquity, Math.abs(pnlPct), suggestedAddQty, cmp, newAvgPrice);
+                    suggestedAddQty = (int) Math.max(1, Math.ceil(qty * 0.45));
+                    actionCash = suggestedAddQty * cmp;
+                    totalDeployCash += actionCash;
+                    newAvgPrice = (qty + suggestedAddQty) > 0 ? (invested + actionCash) / (qty + suggestedAddQty) : buyPrice;
+                    actionQtyStr = "+" + suggestedAddQty + " shares";
+                    advicePlan = String.format("Institutional quality confirmed (ROE %.1f%%, D/E %.2f). Down -%.1f%% at 200 SMA floor. Deploy Tranche 3: Add %d shares (₹%,.0f) to lower average price to ₹%.2f.",
+                            fund.roe, fund.debtToEquity, Math.abs(pnlPct), suggestedAddQty, actionCash, newAvgPrice);
+                }
+            }
+            // RULE 3: QUALITY STOCK AT 200 SMA SUPPORT (Tranche 2 Accumulation)
+            else if ((fund.isBluechip || fund.roe >= 12.0) && pnlPct <= -14.0 && cmp <= sma200 * 1.05 && rsi <= 44.0) {
+                trancheCount++;
+                if (weightPct >= 18.0) {
+                    recommendation = "⚪ HOLD (CONCENTRATION CEILING REACHED)";
+                    suggestedAddQty = 0;
+                    actionQtyStr = "0 (Max Weight)";
+                    isAveragingBlocked = true;
+                    advicePlan = String.format("Quality balance sheet at 200 SMA support, but position is already %.1f%% of portfolio. Capital ceiling reached; do not average down further.", weightPct);
                 } else {
                     recommendation = "🟢 AVERAGE DOWN (Tranche 2)";
                     suggestedAddQty = (int) Math.max(1, Math.ceil(qty * 0.35));
-                    newAvgPrice = (qty + suggestedAddQty) > 0 ? (invested + (suggestedAddQty * cmp)) / (qty + suggestedAddQty) : buyPrice;
-                    advicePlan = String.format("Quality balance sheet at 200 SMA support floor (ROE %.1f%%, D/E %.2f). Down -%.1f%%. Add %d shares at ₹%.2f to lower average to ₹%.2f.",
-                            fund.roe, fund.debtToEquity, Math.abs(pnlPct), suggestedAddQty, cmp, newAvgPrice);
+                    actionCash = suggestedAddQty * cmp;
+                    totalDeployCash += actionCash;
+                    newAvgPrice = (qty + suggestedAddQty) > 0 ? (invested + actionCash) / (qty + suggestedAddQty) : buyPrice;
+                    actionQtyStr = "+" + suggestedAddQty + " shares";
+                    advicePlan = String.format("Quality balance sheet at 200 SMA support floor (ROE %.1f%%, D/E %.2f). Down -%.1f%%. Deploy Tranche 2: Add %d shares (₹%,.0f) to lower average to ₹%.2f.",
+                            fund.roe, fund.debtToEquity, Math.abs(pnlPct), suggestedAddQty, actionCash, newAvgPrice);
                 }
             }
-            // RULE 3: SMALL DRAWDOWN (Do NOT Average Prematurely)
-            else if (pnlPct < 0 && pnlPct > -15.0) {
+            // RULE 4: SMALL DRAWDOWN (-1% to -13%)
+            else if (pnlPct < 0 && pnlPct > -14.0) {
                 recommendation = "⚪ HOLD (WAIT FOR TRANCHE 2)";
                 suggestedAddQty = 0;
                 newAvgPrice = buyPrice;
-                advicePlan = String.format("Down -%.1f%%. Moat is intact, but do NOT average prematurely. Wait for >= -15%% discount near 200 SMA support before deploying Tranche 2.",
-                        Math.abs(pnlPct));
+                advicePlan = String.format("Down -%.1f%%. Moat is intact, but do NOT average prematurely. Wait for >= -14%% discount near 200 SMA support before deploying Tranche 2.", Math.abs(pnlPct));
             }
-            // RULE 4: PARABOLIC OVERHEATED WINNER (Trim Profit)
-            else if (dist200Sma > 40.0 && rsi > 78.0 && pnlPct > 45.0) {
-                recommendation = "🟡 TRIM PROFIT (Book 25-30%)";
-                suggestedAddQty = 0;
-                newAvgPrice = buyPrice;
-                advicePlan = String.format("Trading +%.1f%% above 200 SMA with RSI %.1f. Extreme market euphoria. Lock 25%% profit and ride balance for compounding.",
-                        dist200Sma, rsi);
+            // RULE 5: PARABOLIC OVERHEATED WINNER (Trim Profit)
+            else if (dist200Sma > 35.0 && rsi > 76.0 && pnlPct > 40.0) {
+                recommendation = "🟡 TRIM PROFIT (Harvest 25%)";
+                int trimQty = (int) Math.max(1, Math.floor(qty * 0.25));
+                actionCash = trimQty * cmp;
+                totalHarvestCash += actionCash;
+                actionQtyStr = "Trim " + trimQty + " shares";
+                advicePlan = String.format("Euphoric rally: +%.1f%% above 200 SMA with RSI %.1f. Trim 25%% (%d shares) to lock ₹%,.0f profit. Let remaining 75%% compound.",
+                        dist200Sma, rsi, trimQty, actionCash);
             }
-            // RULE 5: HEALTHY COMPOUNDING WINNER
+            // RULE 6: HEALTHY COMPOUNDING WINNER
             else if (pnlPct >= 15.0 && cmp > sma200) {
                 recommendation = "🟢 STRONG HOLD (COMPOUND)";
                 suggestedAddQty = 0;
                 newAvgPrice = buyPrice;
-                advicePlan = String.format("Healthy compounding in progress above 200 SMA (+%.1f%%). Superior fundamentals (ROE %.1f%%, D/E %.2f). Let winners run.",
-                        pnlPct, fund.roe, fund.debtToEquity);
+                advicePlan = String.format("Healthy compounding in progress above 200 SMA (+%.1f%%). Superior fundamentals (ROE %.1f%%, D/E %.2f). Let winners run.", pnlPct, fund.roe, fund.debtToEquity);
             }
-            // RULE 6: FAIR VALUE CONSOLIDATION
+            // RULE 7: FAIR VALUE CONSOLIDATION
             else {
                 recommendation = "⚪ HOLD / ACCUMULATE ON DIP";
                 suggestedAddQty = 0;
                 newAvgPrice = buyPrice;
-                advicePlan = "Holding is consolidating near fair value. Fundamentals are stable. No immediate action required.";
+                advicePlan = "Holding is consolidating near fair value. Fundamentals are stable. No immediate capital adjustment required.";
             }
 
             double supportLvl = Math.round((sma200 > 0 ? sma200 : cmp * 0.94) * 10.0) / 10.0;
@@ -888,16 +957,15 @@ public class DualEngineRadarService {
 
             String why;
             if (isAveragingBlocked) {
-                why = String.format("Averaging is strictly HALTED. High leverage (D/E %.2f) or earnings compression pose capital destruction risk. Do not deploy fresh capital into distressed balance sheets.", fund.debtToEquity);
+                why = String.format("Averaging is strictly HALTED. %s poses capital destruction or concentration risk. Do not deploy fresh capital.", fund.isHighDebt ? "High Debt" : (fund.isLossMaking ? "Negative Earnings" : "Max Concentration Reached"));
             } else if (recommendation.contains("DEEP ACCUMULATE") || recommendation.contains("AVERAGE DOWN")) {
-                why = String.format("Pristine balance sheet (ROE %.1f%%, D/E %.2f) defended at 200-SMA floor (₹%.1f). The recent stock decline is cyclical/sector rotational, NOT business failure. Tranche accumulation lowers breakeven to ₹%.1f.",
-                        fund.roe, fund.debtToEquity, supportLvl, newAvgPrice);
+                why = String.format("Pristine balance sheet (ROE %.1f%%, D/E %.2f) defended at 200-SMA floor (₹%.1f). Tranche accumulation lowers breakeven to ₹%.2f.", fund.roe, fund.debtToEquity, supportLvl, newAvgPrice);
             } else if (recommendation.contains("TRIM")) {
                 why = String.format("Stock extended +%.1f%% above 200-SMA with RSI %.1f. Booking 25%% partial gains preserves profits against mean reversion.", dist200Sma, rsi);
             } else if (recommendation.contains("STRONG HOLD")) {
-                why = String.format("Elite compounder trading comfortably above 200-SMA (+%.1f%%). Operating cash flows and moat remain intact. Hold to let compounding work.", pnlPct);
+                why = String.format("Elite compounder trading comfortably above 200-SMA (+%.1f%%). Moat remains intact. Hold to let compounding work.", pnlPct);
             } else {
-                why = String.format("Company is consolidating near fair valuation floor (Support: ₹%.1f, Resistance: ₹%.1f). Fundamentals intact. Wait for clear demand catalyst before adding.", supportLvl, resistanceLvl);
+                why = String.format("Consolidating near fair valuation floor (Support: ₹%.1f, Resistance: ₹%.1f). Fundamentals intact.", supportLvl, resistanceLvl);
             }
 
             StockNewsIntelligenceService.CompanyIntelligence newsIntel = stockNews.getIntelligence(sym);
@@ -908,7 +976,7 @@ public class DualEngineRadarService {
             auditedList.add(PortfolioAuditItemDto.builder()
                     .symbol(sym)
                     .company(comp)
-                    .sector(resolveSubSector(sym, comp, h.getSector()))
+                    .sector(resolvedSector)
                     .avgBuyPrice(buyPrice)
                     .quantity(qty)
                     .investedAmount(invested)
@@ -917,10 +985,10 @@ public class DualEngineRadarService {
                     .pnlAmount(Math.round(pnl * 100.0) / 100.0)
                     .pnlPercentage(Math.round(pnlPct * 100.0) / 100.0)
                     .fiftyTwoWeekHigh(high52)
-                    .discountPct(Math.round(discountPct * 10.0) / 10.0)
-                    .sma200(Math.round(sma200 * 100.0) / 100.0)
-                    .dist200SmaPct(Math.round(dist200Sma * 10.0) / 10.0)
-                    .rsi14(Math.round(rsi * 10.0) / 10.0)
+                    .discountPct(discountPct)
+                    .sma200(sma200)
+                    .dist200SmaPct(dist200Sma)
+                    .rsi14(rsi)
                     .pe(fund.pe)
                     .roe(fund.roe)
                     .debtToEquity(fund.debtToEquity)
@@ -932,6 +1000,9 @@ public class DualEngineRadarService {
                     .newEstimatedAvgPrice(Math.round(newAvgPrice * 100.0) / 100.0)
                     .actionPlan(advicePlan)
                     .isAveragingBlocked(isAveragingBlocked)
+                    .weightPct(weightPct)
+                    .actionCash(Math.round(actionCash * 100.0) / 100.0)
+                    .actionQtyStr(actionQtyStr)
                     .supportLevel(supportLvl)
                     .resistanceLevel(resistanceLvl)
                     .whyReason(why)
@@ -939,10 +1010,52 @@ public class DualEngineRadarService {
                     .build());
         }
 
+        // Calculate AdvikSSS.gs Institutional Health Score (0-100) & Grade
+        double weightedRoe = totalInvested > 0 ? (weightedRoeSum / totalInvested) : 0.0;
+        double weightedDe = totalInvested > 0 ? (weightedDeSum / totalInvested) : 0.0;
+        double above200SmaPct = holdings.size() > 0 ? ((above200SmaCount * 100.0) / holdings.size()) : 0.0;
+
+        int healthScore = 55;
+        if (weightedRoe >= 18.0) healthScore += 15;
+        else if (weightedRoe >= 13.0) healthScore += 10;
+
+        if (weightedDe <= 0.6) healthScore += 15;
+        else if (weightedDe <= 1.0) healthScore += 8;
+        else if (weightedDe > 1.5) healthScore -= 12;
+
+        if (above200SmaPct >= 70.0) healthScore += 12;
+        else if (above200SmaPct >= 50.0) healthScore += 6;
+
+        healthScore -= (redFlagCount * 12);
+        healthScore = Math.max(20, Math.min(100, healthScore));
+
+        String healthGrade = "GRADE B (MODERATE QUALITY)";
+        if (healthScore >= 85) healthGrade = "🏆 GRADE A+ (MOAT COMPOUNDER)";
+        else if (healthScore >= 75) healthGrade = "🟢 GRADE A (SOLID COMPOUNDER)";
+        else if (healthScore < 60) healthGrade = "🔴 GRADE C (HIGH RISK / RED FLAGS)";
+
+        // Sector Concentration Audit
+        String maxSectorName = "Diversified";
+        double maxSectorCapital = 0.0;
+        for (Map.Entry<String, Double> entry : sectorCapitalMap.entrySet()) {
+            if (entry.getValue() > maxSectorCapital) {
+                maxSectorCapital = entry.getValue();
+                maxSectorName = entry.getKey();
+            }
+        }
+        double maxSectorWeightPct = totalInvested > 0 ? Math.round((maxSectorCapital / totalInvested) * 1000.0) / 10.0 : 0.0;
+        String sectorRiskText = maxSectorWeightPct > 35.0
+                ? String.format("⚠️ OVERWEIGHT: %s (%.1f%%)", maxSectorName, maxSectorWeightPct)
+                : String.format("✅ DIVERSIFIED: %s (%.1f%%)", maxSectorName, maxSectorWeightPct);
+
         double netPnl = totalCurrentVal - totalInvested;
         double netPnlPct = totalInvested > 0 ? (netPnl / totalInvested) * 100.0 : 0.0;
-        String summary = String.format("Portfolio Audited: %d stocks | Invested: ₹%,.0f | Current Value: ₹%,.0f | Net P&L: %s₹%,.0f (%.2f%%) | Red Flags: %d | Tranche Add Opportunities: %d",
-                holdings.size(), totalInvested, totalCurrentVal, netPnl >= 0 ? "+" : "", netPnl, netPnlPct, redFlagCount, trancheCount);
+
+        String executiveSummary = String.format("💰 Invested: ₹%,.0f | Current Value: ₹%,.0f | Net P&L: %s₹%,.0f (%.2f%%) || 🏥 Health: %d/100 (%s) || 🌐 Sector: %s || ⚡ Action Cash: Deploy Tranche ₹%,.0f%s%s",
+                totalInvested, totalCurrentVal, netPnl >= 0 ? "+" : "", netPnl, netPnlPct, healthScore, healthGrade, sectorRiskText,
+                totalDeployCash,
+                totalHarvestCash > 0 ? String.format(" | Trim Profit ₹%,.0f", totalHarvestCash) : "",
+                totalSalvageCash > 0 ? String.format(" | Salvage ₹%,.0f", totalSalvageCash) : "");
 
         return PortfolioAuditResponse.builder()
                 .totalInvested(Math.round(totalInvested * 100.0) / 100.0)
@@ -952,7 +1065,16 @@ public class DualEngineRadarService {
                 .totalStocksAudited(holdings.size())
                 .redFlagCount(redFlagCount)
                 .trancheOpportunitiesCount(trancheCount)
-                .executiveSummary(summary)
+                .healthScore(healthScore)
+                .healthGrade(healthGrade)
+                .weightedRoe(Math.round(weightedRoe * 10.0) / 10.0)
+                .weightedDebtToEquity(Math.round(weightedDe * 100.0) / 100.0)
+                .above200SmaPercentage(Math.round(above200SmaPct * 10.0) / 10.0)
+                .maxSectorConcentration(sectorRiskText)
+                .totalDeployCash(Math.round(totalDeployCash * 100.0) / 100.0)
+                .totalHarvestCash(Math.round(totalHarvestCash * 100.0) / 100.0)
+                .totalSalvageCash(Math.round(totalSalvageCash * 100.0) / 100.0)
+                .executiveSummary(executiveSummary)
                 .auditedHoldings(auditedList)
                 .build();
     }

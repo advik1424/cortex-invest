@@ -7,6 +7,7 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
@@ -21,7 +22,7 @@ public class ScreenerService {
     private final Map<String, ScreenerDataResponse> cache = new ConcurrentHashMap<>();
 
     /**
-     * Dynamically fetches fundamental data for ANY stock via Gemini LLM + Live Market Quotes
+     * Dynamically fetches fundamental data for ANY stock via Instant High-Fidelity Dataset + Background LLM Enrichment
      */
     @Cacheable(value = "screener_data", key = "#rawTicker != null ? #rawTicker.toUpperCase().trim() : 'RELIANCE'")
     public ScreenerDataResponse getCompanyData(String rawTicker) {
@@ -31,15 +32,29 @@ public class ScreenerService {
             return cache.get(ticker);
         }
 
-        log.info("Generating authentic Screener.in dataset via Gemini LLM for ticker: {}", ticker);
+        // Fast path: fetch quote (pre-warmed / fast fallback < 5ms)
         MarketDataService.LiveQuote quote = marketDataService.fetchLiveQuote(ticker);
-        ScreenerDataResponse data = geminiService.generateDynamicScreenerData(ticker, quote);
+        double liveCmp = quote != null && quote.getCurrentPrice() != null ? quote.getCurrentPrice() : 1000.0;
 
-        if (data != null) {
-            cache.put(ticker, data);
-            return data;
+        // Build instant complete fundamental Screener response (< 1ms)
+        ScreenerDataResponse immediateData = geminiService.buildDynamicFallback(ticker, liveCmp, quote);
+        cache.put(ticker, immediateData);
+
+        // Asynchronously enrich with deep Gemini LLM insights in background without blocking user response
+        if (geminiService.hasApiKey()) {
+            CompletableFuture.runAsync(() -> {
+                try {
+                    ScreenerDataResponse enriched = geminiService.generateDynamicScreenerData(ticker, quote);
+                    if (enriched != null && enriched.getProfile() != null) {
+                        cache.put(ticker, enriched);
+                        log.info("Background Gemini fundamental enrichment complete for {}", ticker);
+                    }
+                } catch (Exception e) {
+                    log.debug("Background Gemini enrichment skipped for {}: {}", ticker, e.getMessage());
+                }
+            });
         }
 
-        return cache.getOrDefault("RELIANCE", null);
+        return immediateData;
     }
 }

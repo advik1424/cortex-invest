@@ -25,6 +25,12 @@ Thumbs.db
 .env
 .env.local
 .env.production
+bot_config.json
+*.jsonl
+cached_*.json
+test_*_queries.json
+cortex_10000_queries.json
+pdf_5000_questions.json
 
 # Logs & temp
 *.log
@@ -33,3 +39,5 @@ yarn-debug.log*
 yarn-error.log*
 .system_generated/
 scratch/
+__pycache__/
+*.pyc

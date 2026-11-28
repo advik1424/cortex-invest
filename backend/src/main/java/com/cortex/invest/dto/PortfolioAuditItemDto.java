@@ -37,6 +37,11 @@ public class PortfolioAuditItemDto {
     private String actionPlan;             // Deep institutional advice plan
     private Boolean isAveragingBlocked;    // True if D/E > 1.8 or loss-making (Anti-Capital Destruction)
 
+    // Position Concentration & Action Cash (AdvikSSS.gs parity)
+    private Double weightPct;              // % of total portfolio capital
+    private Double actionCash;             // Cash required to deploy, or harvested, or salvaged
+    private String actionQtyStr;           // "+15 shares", "Sell All (40)", "Trim 10 shares"
+
     // Per-Stock Deep Intelligence
     private Double supportLevel;           // Support Floor level to wait for
     private Double resistanceLevel;        // Resistance Ceiling / Target hurdle

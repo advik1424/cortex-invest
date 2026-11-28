@@ -372,13 +372,20 @@ public class StockNewsIntelligenceService {
     }
 
     private CompanyIntelligence generateDynamicIntelligence(String ticker) {
+        MarketDataService.InstitutionalProfile profile = MarketDataService.PREMIER_PROFILES.get(ticker);
+        String name = profile != null ? profile.companyName() : (ticker + " Ltd");
+        String sector = profile != null ? profile.sector() : "Diversified Equities";
+        double roe = profile != null ? profile.roe() : 18.5;
+        double roce = profile != null ? profile.roce() : 22.0;
+        double pe = profile != null ? profile.pe() : 24.5;
+
         return CompanyIntelligence.builder()
                 .symbol(ticker)
-                .companyName(ticker + " Ltd")
-                .sector("Diversified Equities")
-                .roe(18.5)
-                .roce(22.0)
-                .pe(24.5)
+                .companyName(name)
+                .sector(sector)
+                .roe(roe)
+                .roce(roce)
+                .pe(pe)
                 .whyFailingClarification(ticker + " is NOT failing as a corporate enterprise. The price drawdown represents sector multiple de-rating, broader market consolidation, and temporary profit booking, supported by solid capital efficiency.")
                 .whyFallingDirectVerdict(ticker + " is experiencing rotational profit booking and sector multiple consolidation following broader market valuation compression.")
                 .whyFallingKeyDrivers(List.of(

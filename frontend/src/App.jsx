@@ -1,6 +1,7 @@
 import React, { Component, useState, Suspense, lazy } from 'react';
 import Navbar from './components/Navbar';
 import HomeLanding from './components/HomeLanding';
+import GlobalChatCopilot from './components/GlobalChatCopilot';
 import { AuthProvider } from './context/AuthContext';
 import { Loader2, ShieldCheck, ExternalLink, AlertTriangle, RefreshCw } from 'lucide-react';
 
@@ -201,6 +202,9 @@ export default function App() {
               </div>
             </div>
           </footer>
+
+          {/* Persistent Angel One Style 'Ask Anything' Global AI Copilot */}
+          <GlobalChatCopilot currentTicker={selectedTicker} activeView={activeView} />
         </div>
       </AuthProvider>
     </ErrorBoundary>
