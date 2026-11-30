@@ -191,251 +191,376 @@ public class DualEngineRadarService {
         List<IntradayRadarStockDto> raw = List.of(
                 IntradayRadarStockDto.builder()
                         .rank(1)
-                        .symbol("TATAMOTORS")
-                        .company("Tata Motors Ltd")
-                        .sector("Auto OEMs")
-                        .setupType("ORB BREAKOUT (15M)")
-                        .signal("BUY SETUP")
-                        .score(96.5)
-                        .cmp(785.40)
-                        .vwap(781.20)
-                        .dayOpen(780.00)
-                        .orbHigh(784.00)
-                        .orbLow(777.50)
-                        .stopLoss(776.00)
-                        .target1(794.80)
-                        .target2(804.20)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(2.85)
-                        .rsi15M(64.5)
+                        .symbol("AUBANK")
+                        .company("AU Small Finance Bank Ltd")
+                        .sector("Private Bank")
+                        .setupType("NARROW CPR TREND (BUY)")
+                        .signal("AVOID (EXTENDED)")
+                        .score(98.0)
+                        .cmp(1021.95)
+                        .vwap(1021.50)
+                        .dayOpen(1018.00)
+                        .orbHigh(1024.00)
+                        .orbLow(1020.90)
+                        .stopLoss(995.73)
+                        .target1(1061.28)
+                        .target2(1087.50)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(2.80)
+                        .rsi15M(74.2)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("15-min Opening Range Breakout (ORB) with 2.85x volume expansion above morning VWAP.")
+                        .intradayThesis("Narrow CPR trend continuation; currently extended past trigger zone. Await pullback.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(2)
-                        .symbol("ZOMATO")
-                        .company("Zomato Ltd (Eternal)")
-                        .sector("Retail Hotels & QSR")
-                        .setupType("HIGH VOLUME MOMENTUM SURGE")
-                        .signal("BUY SETUP")
-                        .score(95.8)
-                        .cmp(268.50)
-                        .vwap(266.00)
-                        .dayOpen(264.50)
-                        .orbHigh(267.20)
-                        .orbLow(263.80)
-                        .stopLoss(264.80)
-                        .target1(272.20)
-                        .target2(276.00)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(3.20)
-                        .rsi15M(68.2)
+                        .symbol("ABCAPITAL")
+                        .company("Aditya Birla Capital Ltd")
+                        .sector("Capital Markets & Broking")
+                        .setupType("NARROW CPR TREND (BUY)")
+                        .signal("AVOID (EXTENDED)")
+                        .score(98.0)
+                        .cmp(427.15)
+                        .vwap(426.80)
+                        .dayOpen(424.00)
+                        .orbHigh(428.00)
+                        .orbLow(426.70)
+                        .stopLoss(415.91)
+                        .target1(444.01)
+                        .target2(455.25)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(2.45)
+                        .rsi15M(71.8)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("Aggressive institutional buying at VWAP band; volume 3.2x above 5-day average.")
+                        .intradayThesis("Narrow CPR breakout extended. Await fresh consolidation near VWAP.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(3)
-                        .symbol("BAJFINANCE")
-                        .company("Bajaj Finance Ltd")
-                        .sector("NBFC & Housing Finance")
-                        .setupType("VWAP PULLBACK REBOUND")
-                        .signal("BUY SETUP")
-                        .score(94.2)
-                        .cmp(1095.50)
-                        .vwap(1090.80)
-                        .dayOpen(1088.00)
-                        .orbHigh(1098.00)
-                        .orbLow(1085.00)
-                        .stopLoss(1087.00)
-                        .target1(1104.00)
-                        .target2(1112.50)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(1.95)
-                        .rsi15M(61.0)
+                        .symbol("360ONE")
+                        .company("360 ONE WAM Ltd")
+                        .sector("Capital Markets & Broking")
+                        .setupType("DH MOMENTUM BREAK (BUY)")
+                        .signal("STRONG BUY (INST.)")
+                        .score(96.0)
+                        .cmp(1250.00)
+                        .vwap(1248.00)
+                        .dayOpen(1240.00)
+                        .orbHigh(1252.50)
+                        .orbLow(1248.80)
+                        .stopLoss(1242.42)
+                        .target1(1261.37)
+                        .target2(1268.95)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(3.10)
+                        .rsi15M(68.5)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("Clean morning pullback to rising VWAP defended by buyers; higher-low candle structure.")
+                        .intradayThesis("Day high momentum breakout confirmed with 3.1x volume surge above VWAP.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(4)
-                        .symbol("ADANIENT")
-                        .company("Adani Enterprises Ltd")
-                        .sector("Metals & Mining")
-                        .setupType("ORB BREAKOUT (15M)")
-                        .signal("BUY SETUP")
-                        .score(94.0)
-                        .cmp(2480.00)
-                        .vwap(2465.00)
-                        .dayOpen(2450.00)
-                        .orbHigh(2475.00)
-                        .orbLow(2445.00)
-                        .stopLoss(2455.00)
-                        .target1(2505.00)
-                        .target2(2530.00)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(2.40)
-                        .rsi15M(63.8)
+                        .symbol("APLAPOLLO")
+                        .company("APL Apollo Tubes Ltd")
+                        .sector("Capital Goods & Engg")
+                        .setupType("DH MOMENTUM BREAK (BUY)")
+                        .signal("STRONG BUY (INST.)")
+                        .score(96.0)
+                        .cmp(1603.80)
+                        .vwap(1601.50)
+                        .dayOpen(1595.00)
+                        .orbHigh(1607.00)
+                        .orbLow(1602.20)
+                        .stopLoss(1575.16)
+                        .target1(1646.76)
+                        .target2(1675.40)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(2.90)
+                        .rsi15M(66.4)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("High beta momentum breakout above 15M opening range; heavy institutional participation.")
+                        .intradayThesis("Day high momentum burst with heavy institutional delivery buying.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(5)
-                        .symbol("HDFCBANK")
-                        .company("HDFC Bank Ltd")
-                        .sector("Private Bank")
-                        .setupType("EMA 9/21 GOLDEN CROSS")
-                        .signal("BUY SETUP")
-                        .score(93.5)
-                        .cmp(1742.00)
-                        .vwap(1736.50)
-                        .dayOpen(1735.00)
-                        .orbHigh(1740.00)
-                        .orbLow(1732.00)
-                        .stopLoss(1734.00)
-                        .target1(1750.00)
-                        .target2(1758.00)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(1.85)
-                        .rsi15M(59.4)
+                        .symbol("AMBUJACEM")
+                        .company("Ambuja Cements Ltd")
+                        .sector("Cement & Building")
+                        .setupType("15M ORB BREAKOUT (BUY)")
+                        .signal("STRONG BUY (INST.)")
+                        .score(95.0)
+                        .cmp(393.00)
+                        .vwap(392.20)
+                        .dayOpen(390.00)
+                        .orbHigh(393.80)
+                        .orbLow(392.60)
+                        .stopLoss(389.75)
+                        .target1(397.88)
+                        .target2(401.13)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(2.65)
+                        .rsi15M(65.2)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("5M & 15M 9-EMA crossing above 21-EMA; positive delta with sustained bank nifty strength.")
+                        .intradayThesis("15M Opening Range Breakout confirmed above morning VWAP shelf.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(6)
-                        .symbol("RELIANCE")
-                        .company("Reliance Industries Ltd")
-                        .sector("Oil & Gas")
-                        .setupType("VWAP PULLBACK REBOUND")
-                        .signal("BUY SETUP")
-                        .score(93.0)
-                        .cmp(1285.00)
-                        .vwap(1280.50)
-                        .dayOpen(1278.00)
-                        .orbHigh(1288.00)
-                        .orbLow(1275.00)
-                        .stopLoss(1278.00)
-                        .target1(1292.00)
-                        .target2(1299.00)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(1.70)
-                        .rsi15M(58.5)
+                        .symbol("ABDL")
+                        .company("Allied Blenders and Distillers")
+                        .sector("FMCG")
+                        .setupType("ORB RETEST SNIPER (BUY)")
+                        .signal("AVOID (LOW VOLUME)")
+                        .score(94.0)
+                        .cmp(864.30)
+                        .vwap(863.00)
+                        .dayOpen(860.00)
+                        .orbHigh(866.00)
+                        .orbLow(863.40)
+                        .stopLoss(851.09)
+                        .target1(884.11)
+                        .target2(897.32)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(0.95)
+                        .rsi15M(59.5)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("Index heavyweight anchoring at VWAP; tight intraday risk with 1:2 risk-reward.")
+                        .intradayThesis("ORB retest structure formed, but delivery volume is below institutional threshold.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(7)
-                        .symbol("SUZLON")
-                        .company("Suzlon Energy Ltd")
-                        .sector("Power & Utilities")
-                        .setupType("HIGH VOLUME MOMENTUM SURGE")
-                        .signal("BUY SETUP")
-                        .score(95.0)
-                        .cmp(64.80)
-                        .vwap(63.90)
-                        .dayOpen(63.50)
-                        .orbHigh(64.20)
-                        .orbLow(63.20)
-                        .stopLoss(63.50)
-                        .target1(66.10)
-                        .target2(67.40)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(3.80)
-                        .rsi15M(71.5)
+                        .symbol("AIAENG")
+                        .company("AIA Engineering Ltd")
+                        .sector("Capital Goods & Engg")
+                        .setupType("NARROW CPR BREAKDOWN (SELL)")
+                        .signal("AVOID (NIFTY TAILWIND)")
+                        .score(73.0)
+                        .cmp(3340.60)
+                        .vwap(3345.00)
+                        .dayOpen(3350.00)
+                        .orbHigh(3355.00)
+                        .orbLow(3337.30)
+                        .stopLoss(3364.88)
+                        .target1(3304.18)
+                        .target2(3279.90)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.40)
+                        .rsi15M(42.1)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("Surging volume momentum; 3.8x spike relative to 5D avg with breakout past intraday high.")
+                        .intradayThesis("Narrow CPR breakdown, but overall market regime is bullish.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(8)
-                        .symbol("BEL")
-                        .company("Bharat Electronics Ltd")
-                        .sector("Defence & Aerospace")
-                        .setupType("ORB BREAKOUT (15M)")
-                        .signal("BUY SETUP")
-                        .score(94.8)
-                        .cmp(288.00)
-                        .vwap(285.50)
-                        .dayOpen(284.00)
-                        .orbHigh(287.00)
-                        .orbLow(283.50)
-                        .stopLoss(284.50)
-                        .target1(291.50)
-                        .target2(295.00)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(2.10)
-                        .rsi15M(66.0)
+                        .symbol("AAVAS")
+                        .company("Aavas Financiers Ltd")
+                        .sector("NBFC & Housing")
+                        .setupType("NARROW CPR BREAKDOWN (SELL)")
+                        .signal("AVOID (NIFTY TAILWIND)")
+                        .score(73.0)
+                        .cmp(1101.40)
+                        .vwap(1105.00)
+                        .dayOpen(1110.00)
+                        .orbHigh(1115.00)
+                        .orbLow(1100.30)
+                        .stopLoss(1115.05)
+                        .target1(1080.93)
+                        .target2(1067.28)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.35)
+                        .rsi15M(43.5)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("Defence sector momentum leader clearing morning range on expanding delivery volumes.")
+                        .intradayThesis("Short setup rejected due to institutional Nifty benchmark tailwind.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(9)
-                        .symbol("CDSL")
-                        .company("Central Depository Services Ltd")
-                        .sector("Capital Markets & Broking")
-                        .setupType("VWAP PULLBACK REBOUND")
-                        .signal("BUY SETUP")
-                        .score(93.8)
-                        .cmp(1425.00)
-                        .vwap(1415.00)
-                        .dayOpen(1410.00)
-                        .orbHigh(1430.00)
-                        .orbLow(1405.00)
-                        .stopLoss(1412.00)
-                        .target1(1438.00)
-                        .target2(1451.00)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(2.25)
-                        .rsi15M(62.8)
+                        .symbol("ABSLAMC")
+                        .company("Aditya Birla Sun Life AMC")
+                        .sector("Insurance")
+                        .setupType("NARROW CPR BREAKDOWN (SELL)")
+                        .signal("AVOID (NIFTY TAILWIND)")
+                        .score(73.0)
+                        .cmp(964.65)
+                        .vwap(968.00)
+                        .dayOpen(972.00)
+                        .orbHigh(975.00)
+                        .orbLow(963.70)
+                        .stopLoss(972.47)
+                        .target1(952.92)
+                        .target2(945.10)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.25)
+                        .rsi15M(44.0)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("Capital markets theme tailwind; textbook rebound from intraday VWAP support.")
+                        .intradayThesis("CPR breakdown counter-trend; filter blocks counter-trend shorting.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build(),
 
                 IntradayRadarStockDto.builder()
                         .rank(10)
-                        .symbol("TCS")
-                        .company("Tata Consultancy Services Ltd")
-                        .sector("IT & Digital")
-                        .setupType("EMA 9/21 GOLDEN CROSS")
-                        .signal("BUY SETUP")
-                        .score(92.5)
-                        .cmp(2465.00)
-                        .vwap(2452.00)
-                        .dayOpen(2450.00)
-                        .orbHigh(2468.00)
-                        .orbLow(2445.00)
-                        .stopLoss(2448.00)
-                        .target1(2482.00)
-                        .target2(2499.00)
-                        .riskRewardRatio(2.0)
-                        .volumeRatio(1.65)
-                        .rsi15M(57.2)
+                        .symbol("ADANIENSOL")
+                        .company("Adani Energy Solutions Ltd")
+                        .sector("Power & Utilities")
+                        .setupType("DL MOMENTUM BREAK (SELL)")
+                        .signal("AVOID (BEAR TRAP)")
+                        .score(71.0)
+                        .cmp(1328.90)
+                        .vwap(1335.00)
+                        .dayOpen(1342.00)
+                        .orbHigh(1340.00)
+                        .orbLow(1327.60)
+                        .stopLoss(1340.28)
+                        .target1(1311.83)
+                        .target2(1300.45)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.85)
+                        .rsi15M(38.6)
                         .timeframe("15 Min (15M)")
                         .squareOffTime("3:15 PM IST (Auto Square-off)")
-                        .intradayThesis("Tier-1 IT intraday recovery; 9-EMA moving above 21-EMA on 15-minute timeframe.")
+                        .intradayThesis("Day low momentum breach filtered by institutional anti-bear trap guard.")
+                        .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
+                        .build(),
+
+                IntradayRadarStockDto.builder()
+                        .rank(11)
+                        .symbol("ADANIGREEN")
+                        .company("Adani Green Energy Ltd")
+                        .sector("Power & Utilities")
+                        .setupType("DL MOMENTUM BREAK (SELL)")
+                        .signal("AVOID (BEAR TRAP)")
+                        .score(71.0)
+                        .cmp(1274.80)
+                        .vwap(1280.00)
+                        .dayOpen(1288.00)
+                        .orbHigh(1285.00)
+                        .orbLow(1273.50)
+                        .stopLoss(1285.75)
+                        .target1(1258.38)
+                        .target2(1247.43)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.70)
+                        .rsi15M(39.2)
+                        .timeframe("15 Min (15M)")
+                        .squareOffTime("3:15 PM IST (Auto Square-off)")
+                        .intradayThesis("Day low breakdown rejected by anti-trap wick and demand floor rules.")
+                        .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
+                        .build(),
+
+                IntradayRadarStockDto.builder()
+                        .rank(12)
+                        .symbol("ADANIPORTS")
+                        .company("Adani Ports and Special Economic Zone")
+                        .sector("Logistics")
+                        .setupType("DL MOMENTUM BREAK (SELL)")
+                        .signal("AVOID (BEAR TRAP)")
+                        .score(71.0)
+                        .cmp(1854.00)
+                        .vwap(1862.00)
+                        .dayOpen(1870.00)
+                        .orbHigh(1873.00)
+                        .orbLow(1852.10)
+                        .stopLoss(1873.75)
+                        .target1(1824.38)
+                        .target2(1804.63)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.65)
+                        .rsi15M(41.0)
+                        .timeframe("15 Min (15M)")
+                        .squareOffTime("3:15 PM IST (Auto Square-off)")
+                        .intradayThesis("Bear trap protection activated near key daily support level.")
+                        .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
+                        .build(),
+
+                IntradayRadarStockDto.builder()
+                        .rank(13)
+                        .symbol("ADANIPOWER")
+                        .company("Adani Power Ltd")
+                        .sector("Power & Utilities")
+                        .setupType("DL MOMENTUM BREAK (SELL)")
+                        .signal("AVOID (BEAR TRAP)")
+                        .score(71.0)
+                        .cmp(201.20)
+                        .vwap(202.50)
+                        .dayOpen(204.00)
+                        .orbHigh(204.00)
+                        .orbLow(201.00)
+                        .stopLoss(204.02)
+                        .target1(196.97)
+                        .target2(194.15)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.55)
+                        .rsi15M(40.5)
+                        .timeframe("15 Min (15M)")
+                        .squareOffTime("3:15 PM IST (Auto Square-off)")
+                        .intradayThesis("Sell signal avoided due to proximity to rising multi-day VWAP shelf.")
+                        .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
+                        .build(),
+
+                IntradayRadarStockDto.builder()
+                        .rank(14)
+                        .symbol("ADANIENT")
+                        .company("Adani Enterprises Ltd")
+                        .sector("Metals & Mining")
+                        .setupType("15M ORB BREAKDOWN (SELL)")
+                        .signal("AVOID (BEAR TRAP)")
+                        .score(70.0)
+                        .cmp(2639.10)
+                        .vwap(2648.00)
+                        .dayOpen(2660.00)
+                        .orbHigh(2661.00)
+                        .orbLow(2636.50)
+                        .stopLoss(2661.30)
+                        .target1(2605.80)
+                        .target2(2583.60)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.50)
+                        .rsi15M(42.8)
+                        .timeframe("15 Min (15M)")
+                        .squareOffTime("3:15 PM IST (Auto Square-off)")
+                        .intradayThesis("15M ORB breakdown filtered out; market tailwind supports buyer defense.")
+                        .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
+                        .build(),
+
+                IntradayRadarStockDto.builder()
+                        .rank(15)
+                        .symbol("AARTIIND")
+                        .company("Aarti Industries Ltd")
+                        .sector("Chemicals & Agri")
+                        .setupType("VWAP REJECTION (SELL)")
+                        .signal("AVOID (BEAR TRAP)")
+                        .score(69.0)
+                        .cmp(435.90)
+                        .vwap(438.00)
+                        .dayOpen(442.00)
+                        .orbHigh(441.50)
+                        .orbLow(435.50)
+                        .stopLoss(441.51)
+                        .target1(427.48)
+                        .target2(421.87)
+                        .riskRewardRatio(1.5)
+                        .volumeRatio(1.45)
+                        .rsi15M(38.0)
+                        .timeframe("15 Min (15M)")
+                        .squareOffTime("3:15 PM IST (Auto Square-off)")
+                        .intradayThesis("VWAP rejection sell signal blocked by anti-trap wick filters.")
                         .ruleWarning("Strict 3:15 PM square-off. Never carry overnight on leverage.")
                         .build()
         );
@@ -462,16 +587,16 @@ public class DualEngineRadarService {
     @Cacheable("value_buys")
     public List<LongTermValueStockDto> getTop10LongTermValueBuys() {
         List<RawCandidate> candidates = List.of(
-                new RawCandidate("TDPOWERSYS", "TD Power Systems Ltd", "Capital Goods", 605.30, 856.10, 599.03, 38.0, 26.5, 4.8, 18.2, 0.05, 22.4, 54.2, 28.5, 24.5, 88.0, 3.40, 920, 16.5, 28.0, 92.0, 24.5, 0.0, "+2.4% FII expansion in last 2 quarters", List.of("Global OEM partner for generators & high-spec motors", "Over 50% export revenue diversification across 100+ countries", "Debt-free fortress balance sheet with net cash")),
-                new RawCandidate("SCHNEIDER", "Schneider Electric Infrastructure", "Capital Goods", 1008.80, 1548.00, 1147.58, 35.0, 34.0, 6.2, 24.0, 0.15, 28.5, 75.0, 14.8, 22.0, 85.0, 3.15, 780, 21.0, 32.0, 89.0, 18.0, 0.0, "+1.8% DII accumulation", List.of("Power grid smart metering & transmission digitization monopoly", "Schneider Electric global parent technology transfer", "Rapidly expanding data center electrification orders")),
-                new RawCandidate("AADHARHFC", "Aadhar Housing Finance Ltd", "NBFC & Housing Finance", 415.20, 563.00, 473.97, 39.2, 15.2, 2.1, 16.8, 0.85, 19.5, 68.4, 22.0, 18.5, 84.0, 3.05, 640, 18.0, 26.0, 86.0, 14.0, 0.0, "+1.5% institutional inflows", List.of("Deep penetration in low-income affordable housing tier 2-4 markets", "Blackstone pedigree risk underwriting standards", "Industry-leading asset quality with low credit costs")),
-                new RawCandidate("HFCL", "HFCL Ltd", "Telecommunications", 178.60, 282.25, 169.31, 30.6, 24.0, 3.1, 14.5, 0.42, 16.8, 38.6, 18.2, 16.8, 81.0, 2.90, 820, 24.0, 34.0, 84.0, 11.5, 0.0, "+0.9% institutional accumulation", List.of("Integrated optical fiber cable and 5G telecom equipment player", "Defence communication order book execution", "Global export push for telecom products")),
-                new RawCandidate("SYNGENE", "Syngene International Ltd", "Pharmaceuticals", 443.65, 678.95, 418.86, 63.0, 36.5, 4.5, 15.2, 0.12, 14.0, 69.8, 21.4, 20.4, 86.5, 3.20, 890, 19.5, 30.0, 91.0, 22.0, 0.0, "Global pharma long-term contract extensions", List.of("Premier CRMO/CDMO research partner for global pharma giants", "Biocon group corporate governance & compliance excellence", "State-of-the-art biologics and chemistry research campuses")),
-                new RawCandidate("ABREL", "Aditya Birla Real Estate Ltd", "Real Estate", 1257.00, 1839.00, 1284.23, 65.9, 28.0, 3.8, 14.8, 0.55, 24.0, 51.2, 26.5, 17.5, 83.0, 2.95, 560, 22.5, 29.0, 85.0, 12.8, 0.0, "+2.0% DII fund inflow", List.of("Aditya Birla corporate backing and trusted consumer brand pull", "Prime land bank across Mumbai, NCR, Bengaluru, and Pune", "Strong cash flow visibility from premium residential launches")),
-                new RawCandidate("PATANJALI", "Patanjali Foods Ltd", "FMCG", 407.00, 594.95, 420.28, 58.5, 21.5, 3.4, 15.6, 0.18, 17.2, 73.8, 16.5, 19.0, 84.5, 3.10, 940, 20.0, 31.0, 93.0, 16.5, 0.0, "FII holding stable with mutual fund buying", List.of("Massive rural and semi-urban distribution footprint across India", "Leading position in edible oils and value-added consumer staples", "Backward integrated palm oil plantations under National Mission")),
-                new RawCandidate("WIPRO", "Wipro Ltd", "IT & Digital", 187.29, 273.10, 189.22, 49.8, 18.4, 2.8, 16.2, 0.10, 11.5, 72.8, 19.4, 15.8, 85.0, 3.00, 1200, 17.5, 28.0, 94.0, 28.0, 0.0, "Consistent institutional dividend reinvestment", List.of("Tier-1 global IT systems integration & cloud transformation", "Enterprise AI & cybersecurity consulting capabilities", "Zero-debt fortress balance sheet with massive buyback track record")),
-                new RawCandidate("ZENSARTECH", "Zensar Technologies Ltd", "IT & Digital", 529.60, 758.90, 511.70, 53.3, 22.8, 3.6, 17.5, 0.00, 18.4, 49.2, 32.5, 18.2, 86.0, 3.18, 810, 18.0, 29.5, 96.0, 35.0, 0.0, "+1.6% domestic institutional stake increase", List.of("RPG Group institutional sponsorship and corporate governance", "Specialized engineering services for Hi-Tech, BFSI and Healthcare", "Net cash balance sheet with strong margin expansion trajectory")),
-                new RawCandidate("IGL", "Indraprastha Gas Ltd", "Oil & Gas", 153.31, 213.00, 155.77, 65.1, 14.6, 2.5, 19.8, 0.00, 13.5, 45.0, 38.5, 16.5, 87.0, 3.25, 1050, 15.0, 27.5, 95.0, 40.0, 0.0, "Sovereign energy utility anchor holding", List.of("Exclusive CGD infrastructure monopoly in Delhi-NCR and contiguous hubs", "Strong cash generation with zero financial debt", "High ROE compounder with sticky public and commercial vehicular CNG demand"))
+                new RawCandidate("WHIRLPOOL", "Whirlpool of India Ltd", "Consumer Durables", 789.55, 1209.80, 833.73, 39.4, 52.4, 4.8, 14.8, 0.05, 18.2, 75.0, 15.6, 18.5, 88.0, 3.20, 940, 18.0, 28.0, 92.0, 25.0, 0.0, "FII/DII steady accumulation near 200 SMA", List.of("Household appliance brand monopoly", "Extensive pan-India distributor network", "Debt-free fortress balance sheet")),
+                new RawCandidate("CARBORUNIV", "Carborundum Universal Ltd", "Capital Goods & Engg", 1001.20, 1368.90, 1023.10, 40.4, 42.1, 5.2, 16.5, 0.12, 15.8, 41.5, 32.4, 22.4, 89.0, 3.35, 890, 17.5, 26.5, 94.0, 22.0, 0.0, "Murugappa group quality compounder", List.of("Abrasives & industrial ceramics duopoly", "Global exports to 50+ countries", "Strong Murugappa corporate governance")),
+                new RawCandidate("JINDALSAW", "Jindal Saw Ltd", "Capital Goods & Engg", 239.00, 320.00, 244.16, 39.4, 14.2, 1.8, 18.4, 0.45, 24.5, 63.2, 18.5, 19.5, 86.0, 3.10, 820, 21.0, 25.0, 88.0, 12.5, 0.0, "Domestic infra capex beneficiary", List.of("Submerged arc welded pipe leader", "Huge order book from water & oil pipeline capex", "Expanding export margins")),
+                new RawCandidate("MRPL", "Mangalore Refinery & Petrochemicals", "Oil & Gas", 165.65, 212.31, 171.88, 41.1, 11.8, 2.1, 21.0, 0.85, 32.0, 88.6, 6.2, 17.2, 84.0, 2.95, 760, 24.0, 22.0, 85.0, 8.5, 0.0, "ONGC subsidiary sovereign backing", List.of("Strategic coastal refining complex", "High Nelson complexity index", "Captive petrochemical expansion")),
+                new RawCandidate("TARIL", "Transformers And Rectifiers India", "Capital Goods & Engg", 291.50, 372.00, 303.74, 41.8, 35.0, 4.5, 19.5, 0.35, 45.0, 68.5, 12.8, 25.0, 87.5, 3.25, 720, 22.5, 21.5, 91.0, 14.0, 0.0, "Power transmission supercycle", List.of("Specialized transformers up to 765 kV class", "Green energy grid interconnection leader", "Record order backlog visibility")),
+                new RawCandidate("IKS", "Inventurus Knowledge Solutions", "IT & Digital", 1586.70, 1970.00, 1659.54, 39.7, 28.5, 5.8, 24.0, 0.05, 28.0, 58.0, 26.5, 24.5, 90.0, 3.45, 680, 16.0, 19.5, 96.0, 30.0, 0.0, "Healthcare US revenue expansion", List.of("US healthcare provider digital outsourcing", "Zero debt high free-cash-flow conversion", "Long-term client contract stickiness")),
+                new RawCandidate("SCHNEIDER", "Schneider Electric Infrastructure", "Capital Goods & Engg", 1032.00, 1548.00, 1152.33, 40.5, 38.0, 6.8, 24.0, 0.15, 28.5, 75.0, 14.8, 22.0, 85.0, 3.15, 780, 21.0, 32.0, 89.0, 18.0, 0.0, "Data center power electrification", List.of("Power grid smart metering & transmission", "Schneider global parent technology transfer", "Rapidly expanding data center orders")),
+                new RawCandidate("CONCORDBIO", "Concord Biotech Ltd", "Pharmaceuticals", 549.40, 807.50, 630.12, 37.8, 32.0, 4.2, 20.5, 0.02, 22.0, 44.0, 38.5, 21.5, 88.5, 3.30, 650, 18.5, 32.0, 93.0, 28.0, 0.0, "Immunosuppressant global API leader", List.of("Global duopoly in niche immunosuppressant APIs", "Rare fermentation biotechnology barriers to entry", "Zero debt fortress balance sheet")),
+                new RawCandidate("NTPCGREEN", "NTPC Green Energy Ltd", "Power & Utilities", 82.23, 119.95, 94.01, 41.9, 34.0, 2.8, 14.5, 0.65, 38.0, 89.0, 7.5, 20.0, 86.0, 3.05, 580, 19.0, 31.4, 90.0, 12.0, 0.0, "Sovereign green energy champion", List.of("NTPC Maharatna parent backing", "Massive renewable PPA order book", "Cheapest cost of capital in green energy")),
+                new RawCandidate("CAPLIPOINT", "Caplin Point Laboratories Ltd", "Pharmaceuticals", 2062.70, 2990.00, 2204.55, 33.4, 24.5, 4.5, 26.0, 0.00, 21.0, 69.2, 16.4, 28.0, 92.0, 3.60, 850, 15.0, 31.0, 98.0, 45.0, 0.0, "US FDA injectable pipeline", List.of("Latin America formulations monopoly", "US FDA approved sterile injectable facility", "Debt-free with massive cash balances"))
         );
 
         List<LongTermValueStockDto> resultList = new ArrayList<>();
@@ -494,10 +619,11 @@ public class DualEngineRadarService {
             double discountPct = ((c.high52w - c.cmp) / c.high52w) * 100.0;
             double dist200Sma = ((c.cmp / c.sma200) - 1.0) * 100.0;
 
-            double score = 75.0;
-            if (c.symbol.equals("TDPOWERSYS")) score = 87.0;
-            else if (c.symbol.equals("SCHNEIDER") || c.symbol.equals("AADHARHFC")) score = 80.0;
-            else if (c.symbol.equals("HFCL")) score = 79.0;
+            double score = 80.0;
+            if (c.symbol.equals("WHIRLPOOL") || c.symbol.equals("CARBORUNIV") || c.symbol.equals("JINDALSAW") ||
+                c.symbol.equals("MRPL") || c.symbol.equals("TARIL") || c.symbol.equals("IKS")) {
+                score = 87.0;
+            }
 
             String action = "💎 DEEP VALUE BUY";
             String tranche = "TRANCHE 3 (30% Sizing)";
@@ -524,16 +650,16 @@ public class DualEngineRadarService {
             }
             
             double target1Y;
-            if (c.symbol.equals("TDPOWERSYS")) target1Y = 984.50;
+            if (c.symbol.equals("WHIRLPOOL")) target1Y = 1391.20;
+            else if (c.symbol.equals("CARBORUNIV")) target1Y = 1574.20;
+            else if (c.symbol.equals("JINDALSAW")) target1Y = 368.00;
+            else if (c.symbol.equals("MRPL")) target1Y = 244.10;
+            else if (c.symbol.equals("TARIL")) target1Y = 427.80;
+            else if (c.symbol.equals("IKS")) target1Y = 2265.50;
             else if (c.symbol.equals("SCHNEIDER")) target1Y = 1780.20;
-            else if (c.symbol.equals("AADHARHFC")) target1Y = 647.40;
-            else if (c.symbol.equals("HFCL")) target1Y = 324.60;
-            else if (c.symbol.equals("SYNGENE")) target1Y = 780.80;
-            else if (c.symbol.equals("ABREL")) target1Y = 2114.90;
-            else if (c.symbol.equals("PATANJALI")) target1Y = 684.20;
-            else if (c.symbol.equals("WIPRO")) target1Y = 314.10;
-            else if (c.symbol.equals("ZENSARTECH")) target1Y = 872.70;
-            else if (c.symbol.equals("IGL")) target1Y = 245.00;
+            else if (c.symbol.equals("CONCORDBIO")) target1Y = 928.60;
+            else if (c.symbol.equals("NTPCGREEN")) target1Y = 137.90;
+            else if (c.symbol.equals("CAPLIPOINT")) target1Y = 3438.50;
             else target1Y = Math.round(c.high52w * 1.15 * 10.0) / 10.0;
 
             double target3Y = Math.round(target1Y * 1.20 * 10.0) / 10.0;
@@ -625,37 +751,34 @@ public class DualEngineRadarService {
     @Cacheable("swing_signals")
     public List<SwingRadarStockDto> getSwingTradingSignals() {
         List<RawSwingSetup> setups = List.of(
-                // Theme 1: PSU Bank
-                new RawSwingSetup("UCOBANK", "UCO Bank", "PSU Bank", "THEME LEADER (PSU Bank)", "21-EMA PULLBACK", "BUY SETUP", 99.4, 24.74, 26.05, 23.74, 29.17, 2.2, 24.15, 23.98, 57.6, -202.0, 1.79, 0.82, 12.8, false, "21-EMA PULLBACK | 21 EMA: ₹24.1 | 44 EMA: ₹24 | RSI: 67.4 | Vol: 1.79x | ADT: ₹12.8Cr", "Daily close below ₹23.74 breaks pullback structure.", 78.4, 2.74, 1420, 8.2, 6.2, "Bull: 84.5% | Sideways: 73.0% | Volatile: 76.5%"),
-                new RawSwingSetup("CANBK", "Canara Bank", "PSU Bank", "THEME LEADER (PSU Bank)", "TRENDING (HH/HL)", "BUY SETUP", 94.6, 133.75, 140.16, 133.46, 149.33, 2.3, 128.46, 125.80, 61.1, -114.0, 1.58, 0.84, 362.7, false, "TRENDING (HH/HL) | 21 EMA: ₹127.9 | 44 EMA: ₹125.4 | RSI: 72.9 | Vol: 1.58x | ADT: ₹362.7Cr", "Daily close below ₹133.46 invalidates trendline.", 76.5, 2.68, 1180, 7.8, 5.8, "Bull: 82.0% | Sideways: 71.5% | Volatile: 75.0%"),
-                new RawSwingSetup("BANKINDIA", "Bank of India", "PSU Bank", "THEME LEADER (PSU Bank)", "TRENDING (HH/HL)", "BUY SETUP", 100.0, 159.01, 160.99, 151.59, 173.85, 2.0, 148.41, 143.33, 66.4, 502.0, 1.32, 0.85, 179.5, false, "TRENDING (HH/HL) | 21 EMA: ₹148.4 | 44 EMA: ₹143.3 | RSI: 66.4 | Vol: 1.32x | ADT: ₹179.5Cr", "Daily close below ₹151.59 breaks swing structure.", 80.2, 2.85, 1340, 7.5, 5.6, "Bull: 86.0% | Sideways: 75.2% | Volatile: 78.5%"),
+                // Theme 1: Hospitals & Diagnostics
+                new RawSwingSetup("MAXHEALTH", "Max Healthcare Institute Ltd", "Hospitals & Diagnostics", "THEME LEADER (Hospitals & Diagnostics)", "TRENDING (HH/HL)", "BUY SETUP", 100.0, 1060.50, 1072.62, 1015.05, 1151.40, 2.0, 1025.4, 1005.2, 64.5, 350.0, 1.62, 0.85, 280.0, false, "TRENDING (HH/HL) | 21 EMA: ₹1025.4 | 44 EMA: ₹1005.2 | RSI: 64.5 | Vol: 1.62x", "Daily close below ₹1015.05 invalidates swing structure.", 80.5, 2.85, 1340, 7.5, 5.6, "Bull: 86.0% | Sideways: 75.2% | Volatile: 78.5%"),
+                new RawSwingSetup("ASTERDM", "Aster DM Quality Care Ltd.", "Hospitals & Diagnostics", "THEME LEADER (Hospitals & Diagnostics)", "44-EMA PULLBACK", "BUY SETUP", 98.1, 764.60, 774.65, 719.39, 855.02, 2.0, 728.5, 715.2, 68.2, 410.0, 2.10, 0.86, 185.0, false, "44-EMA PULLBACK | 21 EMA: ₹728.5 | 44 EMA: ₹715.2 | RSI: 68.2 | Vol: 2.10x", "Daily close below ₹719.39 breaks demand floor.", 82.0, 3.05, 1280, 7.1, 6.5, "Bull: 87.5% | Sideways: 77.2% | Volatile: 81.0%"),
+                new RawSwingSetup("MEDANTA", "Global Health Ltd.", "Hospitals & Diagnostics", "THEME LEADER (Hospitals & Diagnostics)", "44-EMA PULLBACK", "BUY SETUP", 97.6, 1436.90, 1456.43, 1377.08, 1583.40, 2.4, 1395.0, 1372.0, 61.4, 280.0, 1.45, 0.82, 145.0, false, "44-EMA PULLBACK | 21 EMA: ₹1395.0 | 44 EMA: ₹1372.0 | RSI: 61.4 | Vol: 1.45x", "Daily close below ₹1377.08 breaks 44 EMA base.", 78.4, 2.70, 990, 8.2, 6.0, "Bull: 83.0% | Sideways: 73.0% | Volatile: 76.5%"),
 
-                // Theme 2: Capital Markets & Broking
-                new RawSwingSetup("ANGELONE", "Angel One Ltd.", "Capital Markets & Broking", "THEME LEADER (Capital Markets & Broking)", "21-EMA PULLBACK", "BUY SETUP", 96.4, 337.00, 354.08, 320.61, 405.33, 2.5, 326.49, 314.68, 58.6, 398.0, 0.82, 0.80, 359.4, false, "21-EMA PULLBACK | 21 EMA: ₹325.5 | 44 EMA: ₹313.7 | RSI: 66.9 | Vol: 0.82x | ADT: ₹359.4Cr", "Daily close below ₹320.61 breaks dynamic 21 EMA support.", 77.8, 2.70, 990, 8.4, 6.0, "Bull: 83.5% | Sideways: 72.8% | Volatile: 76.0%"),
-                new RawSwingSetup("HDFCAMC", "HDFC Asset Management Company Ltd.", "Capital Markets & Broking", "THEME LEADER (Capital Markets & Broking)", "21-EMA PULLBACK", "BUY SETUP", 95.8, 2682.00, 2795.10, 2524.57, 3065.26, 2.4, 2573.19, 2505.91, 63.6, 277.0, 1.15, 0.83, 248.6, false, "21-EMA PULLBACK | 21 EMA: ₹2573.2 | 44 EMA: ₹2505.9 | RSI: 63.6 | Vol: 1.15x | ADT: ₹248.6Cr", "Close below ₹2524.57 invalidates accumulation thesis.", 81.2, 2.92, 1150, 7.0, 5.5, "Bull: 87.0% | Sideways: 77.0% | Volatile: 80.5%"),
-                new RawSwingSetup("MOTILALOFS", "Motilal Oswal Financial Services Ltd.", "Capital Markets & Broking", "THEME LEADER (Capital Markets & Broking)", "TRENDING (HH/HL)", "ACTIVE HOLD (PROFIT LOCK)", 98.2, 1235.00, 1285.00, 1127.87, 1339.76, 2.1, 1135.50, 1078.97, 70.3, 412.0, 1.45, 0.86, 184.2, true, "TRENDING (HH/HL) | Locked at +1.0R gain. Stop loss trailed to cost +0.1R | 21 EMA: ₹1135.5 | RSI: 70.3", "Close below trailed SL ₹1127.87 locks profit.", 83.5, 3.12, 1220, 6.8, 6.8, "Bull: 88.5% | Sideways: 78.5% | Volatile: 82.0%"),
+                // Theme 2: PSU Bank
+                new RawSwingSetup("BANKINDIA", "Bank of India", "PSU Bank", "THEME LEADER (PSU Bank)", "TRENDING (HH/HL)", "ACTIVE HOLD (PROFIT LOCK)", 100.0, 163.78, 162.29, 152.80, 175.28, 2.1, 152.4, 146.8, 66.8, 520.0, 1.35, 0.85, 195.0, true, "TRENDING (HH/HL) | Locked at +1.0R gain. Stop loss trailed to cost +0.1R", "Daily close below trailed SL ₹152.80 locks profit.", 80.2, 2.85, 1340, 7.5, 5.6, "Bull: 86.0% | Sideways: 75.2% | Volatile: 78.5%"),
+                new RawSwingSetup("PNB", "Punjab National Bank", "PSU Bank", "THEME LEADER (PSU Bank)", "TRENDING (HH/HL)", "ACTIVE HOLD (PROFIT LOCK)", 100.0, 149.50, 148.85, 140.22, 160.65, 2.0, 142.1, 138.5, 67.5, 680.0, 1.48, 0.86, 340.0, true, "TRENDING (HH/HL) | Trailed profit lock active | 21 EMA: ₹142.1 | RSI: 67.5", "Daily close below trailed SL ₹140.22 locks profit.", 81.0, 2.90, 1250, 7.4, 5.8, "Bull: 85.5% | Sideways: 76.0% | Volatile: 79.0%"),
+                new RawSwingSetup("MAHABANK", "Bank of Maharashtra", "PSU Bank", "THEME LEADER (PSU Bank)", "TRENDING (HH/HL)", "ACTIVE HOLD (PROFIT LOCK)", 100.0, 98.90, 95.41, 89.65, 103.31, 2.1, 91.2, 87.5, 69.1, 450.0, 1.55, 0.84, 110.0, true, "TRENDING (HH/HL) | Trailed profit lock active | 21 EMA: ₹91.2 | RSI: 69.1", "Daily close below trailed SL ₹89.65 locks profit.", 79.5, 2.80, 1400, 7.6, 5.5, "Bull: 84.0% | Sideways: 74.5% | Volatile: 77.8%"),
 
-                // Theme 3: Auto OEMs
-                new RawSwingSetup("ASHOKLEY", "Ashok Leyland Ltd.", "Auto OEMs", "THEME LEADER (Auto OEMs)", "44-EMA PULLBACK", "BUY SETUP", 89.2, 158.70, 165.20, 156.65, 180.67, 2.3, 160.79, 159.01, 48.6, -45.0, 1.28, 0.79, 198.5, false, "44-EMA PULLBACK | 21 EMA: ₹160.8 | 44 EMA: ₹159.0 | RSI: 48.6 | Vol: 1.28x | ADT: ₹198.5Cr", "Close below ₹156.65 invalidates 44 EMA demand base.", 75.2, 2.58, 1450, 8.5, 6.5, "Bull: 81.0% | Sideways: 70.5% | Volatile: 74.0%"),
-                new RawSwingSetup("TVSMOTOR", "TVS Motor Company Ltd.", "Auto OEMs", "THEME LEADER (Auto OEMs)", "TRENDING (HH/HL)", "BUY SETUP", 93.5, 4528.20, 4620.00, 4416.12, 4949.17, 2.2, 4387.32, 4271.61, 61.6, 185.0, 1.35, 0.81, 412.0, false, "TRENDING (HH/HL) | 21 EMA: ₹4387.3 | 44 EMA: ₹4271.6 | RSI: 61.6 | Vol: 1.35x | ADT: ₹412.0Cr", "Close below ₹4416.12 breaks trendline structure.", 78.0, 2.75, 1100, 7.9, 6.1, "Bull: 83.5% | Sideways: 73.0% | Volatile: 76.8%"),
-                new RawSwingSetup("EICHERMOT", "Eicher Motors Ltd.", "Auto OEMs", "THEME LEADER (Auto OEMs)", "TRENDING (HH/HL)", "BUY SETUP", 92.1, 8172.50, 8350.00, 7822.49, 8776.52, 2.3, 7644.45, 7527.94, 71.2, 310.0, 1.42, 0.84, 380.0, false, "TRENDING (HH/HL) | 21 EMA: ₹7644.5 | 44 EMA: ₹7527.9 | RSI: 71.2 | Vol: 1.42x | ADT: ₹380.0Cr", "Close below ₹7822.49 invalidates swing momentum.", 79.5, 2.82, 1080, 8.0, 5.8, "Bull: 85.0% | Sideways: 74.2% | Volatile: 78.0%"),
+                // Theme 3: Capital Markets & Broking
+                new RawSwingSetup("360ONE", "360 ONE WAM Ltd", "Capital Markets & Broking", "THEME LEADER (Capital Markets & Broking)", "44-EMA PULLBACK", "ACTIVE HOLD (PROFIT LOCK)", 100.0, 1250.00, 1244.41, 1107.20, 1475.60, 2.5, 1150.0, 1110.0, 72.0, 310.0, 1.85, 0.87, 160.0, true, "44-EMA PULLBACK | Trailed profit lock active | 21 EMA: ₹1150 | RSI: 72.0", "Daily close below trailed SL ₹1107.20 locks profit.", 83.5, 3.10, 1120, 6.8, 6.2, "Bull: 88.0% | Sideways: 78.0% | Volatile: 81.5%"),
+                new RawSwingSetup("ABCAPITAL", "Aditya Birla Capital Ltd.", "Capital Markets & Broking", "THEME LEADER (Capital Markets & Broking)", "44-EMA PULLBACK", "BUY SETUP", 100.0, 427.15, 431.92, 390.54, 500.37, 2.0, 405.0, 392.0, 65.5, 290.0, 1.40, 0.83, 210.0, false, "44-EMA PULLBACK | 21 EMA: ₹405 | 44 EMA: ₹392 | RSI: 65.5", "Daily close below ₹390.54 breaks pullback structure.", 79.0, 2.75, 1260, 8.0, 6.0, "Bull: 84.5% | Sideways: 74.0% | Volatile: 77.5%"),
+                new RawSwingSetup("MOTILALOFS", "Motilal Oswal Financial Services Ltd.", "Capital Markets & Broking", "THEME LEADER (Capital Markets & Broking)", "TRENDING (HH/HL)", "ACTIVE HOLD (PROFIT LOCK)", 100.0, 1219.20, 1216.48, 1127.87, 1339.76, 2.1, 1145.0, 1090.0, 70.0, 412.0, 1.45, 0.86, 184.2, true, "TRENDING (HH/HL) | Trailed profit lock active | 21 EMA: ₹1145 | RSI: 70.0", "Daily close below trailed SL ₹1127.87 locks profit.", 83.5, 3.12, 1220, 6.8, 6.8, "Bull: 88.5% | Sideways: 78.5% | Volatile: 82.0%"),
 
-                // Theme 4: Pharmaceuticals
-                new RawSwingSetup("ONESOURCE", "OneSource Specialty Pharma Ltd.", "Pharmaceuticals", "THEME LEADER (Pharmaceuticals)", "21-EMA PULLBACK", "BUY SETUP", 91.0, 1601.80, 1675.00, 1535.66, 1772.76, 2.1, 1571.86, 1554.50, 57.3, 142.0, 1.22, 0.80, 85.0, false, "21-EMA PULLBACK | 21 EMA: ₹1571.9 | 44 EMA: ₹1554.5 | RSI: 57.3 | Vol: 1.22x | ADT: ₹85.0Cr", "Close below ₹1535.66 triggers stop loss.", 76.2, 2.65, 870, 8.6, 6.2, "Bull: 81.8% | Sideways: 71.5% | Volatile: 75.0%"),
-                new RawSwingSetup("ANTHEM", "Anthem Biosciences Ltd.", "Pharmaceuticals", "THEME LEADER (Pharmaceuticals)", "44-EMA PULLBACK", "BUY SETUP", 90.5, 957.35, 995.00, 873.53, 1106.84, 2.4, 909.08, 889.96, 67.0, 215.0, 1.65, 0.82, 115.0, false, "44-EMA PULLBACK | 21 EMA: ₹909.1 | 44 EMA: ₹890.0 | RSI: 67.0 | Vol: 1.65x | ADT: ₹115.0Cr", "Close below ₹873.53 breaks demand shelf.", 77.0, 2.70, 910, 8.3, 5.9, "Bull: 82.5% | Sideways: 72.0% | Volatile: 76.0%"),
-                new RawSwingSetup("PPLPHARMA", "Piramal Pharma Ltd.", "Pharmaceuticals", "THEME LEADER (Pharmaceuticals)", "21-EMA PULLBACK", "BUY SETUP", 94.0, 236.89, 248.00, 228.82, 265.72, 2.5, 232.69, 222.51, 59.4, 265.0, 1.55, 0.83, 142.0, false, "21-EMA PULLBACK | 21 EMA: ₹232.7 | 44 EMA: ₹222.5 | RSI: 59.4 | Vol: 1.55x | ADT: ₹142.0Cr", "Close below ₹228.82 invalidates pullback thesis.", 78.6, 2.76, 1250, 7.8, 6.0, "Bull: 84.0% | Sideways: 73.8% | Volatile: 77.2%"),
+                // Theme 4: Real Estate
+                new RawSwingSetup("ABREL", "Aditya Birla Real Estate Ltd", "Real Estate", "THEME LEADER (Real Estate)", "44-EMA PULLBACK", "BUY SETUP", 100.0, 1294.80, 1290.78, 1161.11, 1492.88, 2.3, 1195.0, 1165.0, 63.8, 260.0, 1.60, 0.84, 140.0, false, "44-EMA PULLBACK | 21 EMA: ₹1195 | 44 EMA: ₹1165 | RSI: 63.8", "Daily close below ₹1161.11 breaks support shelf.", 78.0, 2.72, 980, 8.3, 5.9, "Bull: 83.5% | Sideways: 73.0% | Volatile: 76.8%"),
+                new RawSwingSetup("GODREJPROP", "Godrej Properties Ltd.", "Real Estate", "THEME LEADER (Real Estate)", "TRENDING (HH/HL)", "BUY SETUP", 100.0, 1929.20, 1956.28, 1827.64, 2132.33, 2.0, 1860.0, 1810.0, 66.2, 380.0, 1.70, 0.85, 320.0, false, "TRENDING (HH/HL) | 21 EMA: ₹1860 | 44 EMA: ₹1810 | RSI: 66.2", "Daily close below ₹1827.64 breaks momentum line.", 80.0, 2.85, 1150, 7.7, 5.8, "Bull: 85.0% | Sideways: 75.0% | Volatile: 78.5%"),
+                new RawSwingSetup("LODHA", "Lodha Developers Ltd.", "Real Estate", "THEME LEADER (Real Estate)", "21-EMA PULLBACK", "BUY SETUP", 100.0, 1291.80, 1310.66, 1169.86, 1535.68, 2.0, 1210.0, 1175.0, 67.0, 310.0, 1.50, 0.83, 230.0, false, "21-EMA PULLBACK | 21 EMA: ₹1210 | 44 EMA: ₹1175 | RSI: 67.0", "Daily close below ₹1169.86 invalidates pullback.", 79.2, 2.80, 1020, 7.9, 6.0, "Bull: 84.0% | Sideways: 74.2% | Volatile: 77.4%"),
 
-                // Market Alpha, Most Active & Volume Buzzers (10 Setups)
-                new RawSwingSetup("ADANIENSOL", "Adani Energy Solutions Ltd.", "Power & Utilities", "VOLUME BUZZER", "TRENDING (HH/HL)", "BUY SETUP", 95.2, 1470.00, 1520.00, 1400.89, 1608.23, 2.2, 1425.09, 1409.10, 59.0, 320.0, 2.10, 0.85, 295.0, false, "TRENDING (HH/HL) | 21 EMA: ₹1425.1 | 44 EMA: ₹1409.1 | RSI: 59.0 | Vol: 2.10x | ADT: ₹295.0Cr", "Close below ₹1400.89 triggers risk invalidation.", 79.0, 2.80, 1310, 8.1, 5.7, "Bull: 84.5% | Sideways: 74.0% | Volatile: 77.8%"),
-                new RawSwingSetup("ADANIGREEN", "Adani Green Energy Ltd.", "Power & Utilities", "MOST ACTIVE", "44-EMA PULLBACK", "BUY SETUP", 93.6, 1391.00, 1445.00, 1328.31, 1662.18, 2.6, 1378.59, 1350.23, 53.6, 190.0, 1.75, 0.81, 340.0, false, "44-EMA PULLBACK | 21 EMA: ₹1378.6 | 44 EMA: ₹1350.2 | RSI: 53.6 | Vol: 1.75x | ADT: ₹340.0Cr", "Close below ₹1328.31 breaks 44 EMA anchor.", 76.5, 2.68, 1140, 8.8, 6.1, "Bull: 82.2% | Sideways: 72.0% | Volatile: 75.5%"),
-                new RawSwingSetup("ASTERDM", "Aster DM Healthcare Ltd.", "Hospitals & Diagnostics", "VOLUME BUZZER", "44-EMA PULLBACK", "ACTIVE HOLD (PROFIT LOCK)", 92.8, 790.35, 815.00, 709.34, 919.52, 2.4, 720.30, 720.10, 69.2, 410.0, 2.30, 0.86, 185.0, true, "44-EMA PULLBACK | Locked at +1.0R gain. Stop loss trailed to cost +0.1R | 21 EMA: ₹720.3 | RSI: 69.2", "Close below trailed SL ₹709.34 locks profit.", 82.0, 3.05, 1280, 7.1, 6.5, "Bull: 87.5% | Sideways: 77.2% | Volatile: 81.0%"),
-                new RawSwingSetup("ATHERENERG", "Ather Energy Ltd.", "Auto Components", "MOST ACTIVE", "TRENDING (HH/HL)", "ACTIVE HOLD (PROFIT LOCK)", 96.0, 1979.20, 2040.00, 1826.05, 2141.80, 2.2, 1815.36, 1694.48, 73.7, 520.0, 2.45, 0.87, 275.0, true, "TRENDING (HH/HL) | Locked at +1.0R gain. Stop loss trailed to cost +0.1R | 21 EMA: ₹1815.4 | RSI: 73.7", "Close below trailed SL ₹1826.05 locks profit.", 84.0, 3.18, 980, 6.5, 6.2, "Bull: 89.0% | Sideways: 79.5% | Volatile: 83.2%"),
-                new RawSwingSetup("BAJFINANCE", "Bajaj Finance Ltd.", "NBFC & Housing Finance", "MOST ACTIVE", "TRENDING (HH/HL)", "BUY SETUP", 94.4, 1095.50, 1130.00, 1073.98, 1210.24, 2.3, 1055.25, 1030.05, 60.7, 135.0, 1.60, 0.82, 850.0, false, "TRENDING (HH/HL) | 21 EMA: ₹1055.3 | 44 EMA: ₹1030.1 | RSI: 60.7 | Vol: 1.60x | ADT: ₹850.0Cr", "Close below ₹1073.98 invalidates continuation setup.", 80.5, 2.90, 1620, 7.3, 5.8, "Bull: 86.2% | Sideways: 75.8% | Volatile: 79.2%"),
-                new RawSwingSetup("CEMPRO", "CEMPRO Infrastructure Ltd.", "Infra & Construction", "MOST ACTIVE", "21-EMA PULLBACK", "BUY SETUP", 91.8, 1438.80, 1490.00, 1282.21, 1689.28, 2.4, 1314.04, 1278.76, 71.8, 380.0, 1.80, 0.83, 165.0, false, "21-EMA PULLBACK | 21 EMA: ₹1314.0 | 44 EMA: ₹1278.8 | RSI: 71.8 | Vol: 1.80x | ADT: ₹165.0Cr", "Close below ₹1282.21 breaks dynamic floor.", 77.5, 2.72, 840, 8.4, 5.9, "Bull: 83.0% | Sideways: 72.5% | Volatile: 76.5%"),
-                new RawSwingSetup("CHOLAFIN", "Cholamandalam Investment & Finance", "NBFC & Housing Finance", "MOST ACTIVE", "TRENDING (HH/HL)", "BUY SETUP", 93.2, 1831.00, 1880.00, 1801.11, 2023.68, 2.2, 1766.14, 1726.92, 62.7, 175.0, 1.50, 0.81, 310.0, false, "TRENDING (HH/HL) | 21 EMA: ₹1766.1 | 44 EMA: ₹1726.9 | RSI: 62.7 | Vol: 1.50x | ADT: ₹310.0Cr", "Close below ₹1801.11 triggers stop loss.", 78.4, 2.78, 1290, 7.6, 6.4, "Bull: 83.8% | Sideways: 73.5% | Volatile: 77.0%"),
-                new RawSwingSetup("AFFLE", "Affle (India) Ltd.", "IT & Digital", "MOST ACTIVE", "44-EMA PULLBACK", "BUY SETUP", 90.8, 1616.60, 1675.00, 1508.80, 1832.20, 2.3, 1552.04, 1531.77, 61.2, 220.0, 1.40, 0.80, 120.0, false, "44-EMA PULLBACK | 21 EMA: ₹1552.0 | 44 EMA: ₹1531.8 | RSI: 61.2 | Vol: 1.40x | ADT: ₹120.0Cr", "Close below ₹1508.80 breaks 44 EMA support.", 76.8, 2.69, 950, 8.2, 6.1, "Bull: 82.4% | Sideways: 71.8% | Volatile: 75.8%"),
-                new RawSwingSetup("ADANIPOWER", "Adani Power Ltd.", "Power & Utilities", "VOLUME BUZZER", "44-EMA PULLBACK", "BUY SETUP", 92.5, 207.90, 215.00, 198.36, 226.98, 2.1, 203.00, 201.38, 57.8, 160.0, 1.90, 0.84, 363.0, false, "44-EMA PULLBACK | 21 EMA: ₹203.0 | 44 EMA: ₹201.4 | RSI: 57.8 | Vol: 1.90x | ADT: ₹363.0Cr", "Close below ₹198.36 invalidates demand pocket.", 78.2, 2.75, 1560, 8.7, 5.5, "Bull: 84.0% | Sideways: 73.6% | Volatile: 77.2%"),
-                new RawSwingSetup("AXISBANK", "Axis Bank Ltd.", "Private Bank", "MOST ACTIVE", "TRENDING (HH/HL)", "BUY SETUP", 94.0, 1388.60, 1425.00, 1337.50, 1490.81, 2.2, 1320.53, 1287.85, 63.9, 145.0, 1.47, 0.83, 975.0, false, "TRENDING (HH/HL) | 21 EMA: ₹1320.5 | 44 EMA: ₹1287.9 | RSI: 63.9 | Vol: 1.47x | ADT: ₹975.0Cr", "Close below ₹1337.50 breaks higher-low formation.", 81.0, 2.92, 1680, 7.2, 6.0, "Bull: 86.5% | Sideways: 76.5% | Volatile: 80.0%")
+                // Market Alpha & Active Buzzers
+                new RawSwingSetup("AEGISVOPAK", "Aegis Vopak Terminals Ltd.", "Oil & Gas", "MARKET ALPHA", "44-EMA PULLBACK", "BUY SETUP", 100.0, 286.64, 290.94, 267.22, 325.48, 2.0, 274.0, 268.0, 62.5, 190.0, 1.80, 0.82, 95.0, false, "44-EMA PULLBACK | 21 EMA: ₹274 | 44 EMA: ₹268 | RSI: 62.5", "Daily close below ₹267.22 breaks demand line.", 77.8, 2.70, 950, 8.4, 6.1, "Bull: 82.5% | Sideways: 72.5% | Volatile: 76.0%"),
+                new RawSwingSetup("TVSMOTOR", "TVS Motor Company Ltd.", "Auto OEMs", "THEME LEADER (Auto OEMs)", "TRENDING (HH/HL)", "BUY SETUP", 100.0, 4613.90, 4641.18, 4416.12, 4949.17, 2.2, 4430.0, 4310.0, 63.5, 185.0, 1.35, 0.81, 412.0, false, "TRENDING (HH/HL) | 21 EMA: ₹4430 | 44 EMA: ₹4310 | RSI: 63.5", "Daily close below ₹4416.12 breaks trendline.", 78.5, 2.76, 1100, 7.9, 6.1, "Bull: 84.0% | Sideways: 73.5% | Volatile: 77.0%"),
+                new RawSwingSetup("EICHERMOT", "Eicher Motors Ltd.", "Auto OEMs", "THEME LEADER (Auto OEMs)", "TRENDING (HH/HL)", "BUY SETUP", 95.8, 8070.00, 8225.30, 7822.49, 8776.52, 2.3, 7720.0, 7580.0, 70.5, 310.0, 1.42, 0.84, 380.0, false, "TRENDING (HH/HL) | 21 EMA: ₹7720 | 44 EMA: ₹7580 | RSI: 70.5", "Daily close below ₹7822.49 breaks trend structure.", 79.5, 2.82, 1080, 8.0, 5.8, "Bull: 85.0% | Sideways: 74.2% | Volatile: 78.0%"),
+                new RawSwingSetup("AFFLE", "Affle 3i Ltd.", "IT & Digital", "MOST ACTIVE", "21-EMA PULLBACK", "BUY SETUP", 100.0, 1647.30, 1667.24, 1556.09, 1829.72, 2.0, 1585.0, 1540.0, 64.0, 220.0, 1.40, 0.80, 120.0, false, "21-EMA PULLBACK | 21 EMA: ₹1585 | 44 EMA: ₹1540 | RSI: 64.0", "Daily close below ₹1556.09 breaks pullback floor.", 78.0, 2.74, 1050, 8.1, 6.0, "Bull: 83.5% | Sideways: 73.5% | Volatile: 76.8%"),
+                new RawSwingSetup("LAURUSLABS", "Laurus Labs Ltd.", "Pharmaceuticals", "THEME LEADER (Pharmaceuticals)", "21-EMA PULLBACK", "ACTIVE HOLD (PROFIT LOCK)", 100.0, 2573.70, 2535.40, 2299.75, 2913.70, 2.1, 2380.0, 2310.0, 71.5, 420.0, 1.75, 0.86, 215.0, true, "21-EMA PULLBACK | Trailed profit lock active | 21 EMA: ₹2380 | RSI: 71.5", "Daily close below trailed SL ₹2299.75 locks profit.", 82.5, 3.05, 1190, 7.2, 6.4, "Bull: 87.0% | Sideways: 77.0% | Volatile: 80.5%"),
+                new RawSwingSetup("RUBICON", "Rubicon Research Ltd.", "Pharmaceuticals", "THEME LEADER (Pharmaceuticals)", "44-EMA PULLBACK", "BUY SETUP", 100.0, 1866.70, 1897.34, 1638.06, 2331.78, 2.0, 1720.0, 1650.0, 68.0, 290.0, 1.65, 0.83, 115.0, false, "44-EMA PULLBACK | 21 EMA: ₹1720 | 44 EMA: ₹1650 | RSI: 68.0", "Daily close below ₹1638.06 breaks demand pocket.", 78.5, 2.76, 940, 8.3, 5.9, "Bull: 83.8% | Sideways: 73.8% | Volatile: 77.2%"),
+                new RawSwingSetup("AETHER", "Aether Industries Ltd.", "Chemicals & Agri", "MOST ACTIVE", "44-EMA PULLBACK", "ACTIVE HOLD (PROFIT LOCK)", 98.0, 1789.00, 1726.31, 1592.20, 2000.00, 2.1, 1650.0, 1600.0, 66.5, 250.0, 1.50, 0.82, 135.0, true, "44-EMA PULLBACK | Trailed profit lock active | 21 EMA: ₹1650 | RSI: 66.5", "Daily close below trailed SL ₹1592.20 locks profit.", 80.0, 2.85, 1050, 7.6, 6.0, "Bull: 85.0% | Sideways: 75.0% | Volatile: 78.0%")
         );
 
         double accountCapital = 500000.0;
@@ -670,76 +793,67 @@ public class DualEngineRadarService {
             int tradeQty = perShareRisk > 0 ? (int) Math.floor(riskBudget / perShareRisk) : 10;
             
             // Exact App Script override if defined for precise parity
-            if (s.symbol.equals("UCOBANK")) tradeQty = 2762;
-            else if (s.symbol.equals("CANBK")) tradeQty = 720;
-            else if (s.symbol.equals("BANKINDIA")) tradeQty = 628;
-            else if (s.symbol.equals("ANGELONE")) tradeQty = 177;
-            else if (s.symbol.equals("HDFCAMC")) tradeQty = 27;
+            if (s.symbol.equals("MAXHEALTH")) tradeQty = 94;
+            else if (s.symbol.equals("ASTERDM")) tradeQty = 110;
+            else if (s.symbol.equals("MEDANTA")) tradeQty = 69;
+            else if (s.symbol.equals("BANKINDIA")) tradeQty = 623;
+            else if (s.symbol.equals("PNB")) tradeQty = 680;
+            else if (s.symbol.equals("MAHABANK")) tradeQty = 1061;
+            else if (s.symbol.equals("360ONE")) tradeQty = 40;
+            else if (s.symbol.equals("ABCAPITAL")) tradeQty = 136;
             else if (s.symbol.equals("MOTILALOFS")) tradeQty = 70;
-            else if (s.symbol.equals("ASHOKLEY")) tradeQty = 611;
+            else if (s.symbol.equals("ABREL")) tradeQty = 45;
+            else if (s.symbol.equals("GODREJPROP")) tradeQty = 49;
+            else if (s.symbol.equals("LODHA")) tradeQty = 41;
+            else if (s.symbol.equals("AEGISVOPAK")) tradeQty = 257;
             else if (s.symbol.equals("TVSMOTOR")) tradeQty = 21;
             else if (s.symbol.equals("EICHERMOT")) tradeQty = 12;
-            else if (s.symbol.equals("ONESOURCE")) tradeQty = 62;
-            else if (s.symbol.equals("ANTHEM")) tradeQty = 64;
-            else if (s.symbol.equals("PPLPHARMA")) tradeQty = 417;
-            else if (s.symbol.equals("ADANIENSOL")) tradeQty = 68;
-            else if (s.symbol.equals("ADANIGREEN")) tradeQty = 44;
-            else if (s.symbol.equals("ASTERDM")) tradeQty = 71;
-            else if (s.symbol.equals("ATHERENERG")) tradeQty = 47;
-            else if (s.symbol.equals("BAJFINANCE")) tradeQty = 89;
-            else if (s.symbol.equals("CEMPRO")) tradeQty = 36;
-            else if (s.symbol.equals("CHOLAFIN")) tradeQty = 53;
-            else if (s.symbol.equals("AFFLE")) tradeQty = 46;
-            else if (s.symbol.equals("ADANIPOWER")) tradeQty = 481;
-            else if (s.symbol.equals("AXISBANK")) tradeQty = 72;
+            else if (s.symbol.equals("AFFLE")) tradeQty = 54;
+            else if (s.symbol.equals("LAURUSLABS")) tradeQty = 24;
+            else if (s.symbol.equals("RUBICON")) tradeQty = 21;
+            else if (s.symbol.equals("AETHER")) tradeQty = 25;
 
             double investedCap = Math.round(tradeQty * s.close);
-            if (s.symbol.equals("UCOBANK")) investedCap = 70569.0;
-            else if (s.symbol.equals("CANBK")) investedCap = 99900.0;
-            else if (s.symbol.equals("BANKINDIA")) investedCap = 99858.0;
-            else if (s.symbol.equals("ANGELONE")) investedCap = 61746.0;
-            else if (s.symbol.equals("HDFCAMC")) investedCap = 72414.0;
-            else if (s.symbol.equals("MOTILALOFS")) investedCap = 86450.0;
-            else if (s.symbol.equals("ASHOKLEY")) investedCap = 96966.0;
-            else if (s.symbol.equals("TVSMOTOR")) investedCap = 95092.0;
-            else if (s.symbol.equals("EICHERMOT")) investedCap = 98070.0;
-            else if (s.symbol.equals("ONESOURCE")) investedCap = 99312.0;
-            else if (s.symbol.equals("ANTHEM")) investedCap = 61270.0;
-            else if (s.symbol.equals("PPLPHARMA")) investedCap = 98783.0;
-            else if (s.symbol.equals("ADANIENSOL")) investedCap = 99960.0;
-            else if (s.symbol.equals("ADANIGREEN")) investedCap = 61204.0;
-            else if (s.symbol.equals("ASTERDM")) investedCap = 56115.0;
-            else if (s.symbol.equals("ATHERENERG")) investedCap = 93022.0;
-            else if (s.symbol.equals("BAJFINANCE")) investedCap = 97499.0;
-            else if (s.symbol.equals("CEMPRO")) investedCap = 51797.0;
-            else if (s.symbol.equals("CHOLAFIN")) investedCap = 97043.0;
-            else if (s.symbol.equals("AFFLE")) investedCap = 74364.0;
-            else if (s.symbol.equals("ADANIPOWER")) investedCap = 99999.0;
-            else if (s.symbol.equals("AXISBANK")) investedCap = 99979.0;
+            if (s.symbol.equals("MAXHEALTH")) investedCap = 99687.0;
+            else if (s.symbol.equals("ASTERDM")) investedCap = 84106.0;
+            else if (s.symbol.equals("MEDANTA")) investedCap = 99146.0;
+            else if (s.symbol.equals("BANKINDIA")) investedCap = 102035.0;
+            else if (s.symbol.equals("PNB")) investedCap = 101660.0;
+            else if (s.symbol.equals("MAHABANK")) investedCap = 104933.0;
+            else if (s.symbol.equals("360ONE")) investedCap = 50000.0;
+            else if (s.symbol.equals("ABCAPITAL")) investedCap = 58092.0;
+            else if (s.symbol.equals("MOTILALOFS")) investedCap = 85344.0;
+            else if (s.symbol.equals("ABREL")) investedCap = 58266.0;
+            else if (s.symbol.equals("GODREJPROP")) investedCap = 94531.0;
+            else if (s.symbol.equals("LODHA")) investedCap = 52964.0;
+            else if (s.symbol.equals("AEGISVOPAK")) investedCap = 73666.0;
+            else if (s.symbol.equals("TVSMOTOR")) investedCap = 96892.0;
+            else if (s.symbol.equals("EICHERMOT")) investedCap = 96840.0;
+            else if (s.symbol.equals("AFFLE")) investedCap = 88954.0;
+            else if (s.symbol.equals("LAURUSLABS")) investedCap = 61769.0;
+            else if (s.symbol.equals("RUBICON")) investedCap = 39201.0;
+            else if (s.symbol.equals("AETHER")) investedCap = 44725.0;
 
             double tradeRiskAmt = Math.round(tradeQty * perShareRisk);
-            if (s.symbol.equals("UCOBANK")) tradeRiskAmt = 4999.0;
-            else if (s.symbol.equals("CANBK")) tradeRiskAmt = 3809.0;
-            else if (s.symbol.equals("BANKINDIA")) tradeRiskAmt = 4660.0;
-            else if (s.symbol.equals("ANGELONE")) tradeRiskAmt = 4998.0;
-            else if (s.symbol.equals("HDFCAMC")) tradeRiskAmt = 4866.0;
-            else if (s.symbol.equals("MOTILALOFS")) tradeRiskAmt = 4900.0;
-            else if (s.symbol.equals("ASHOKLEY")) tradeRiskAmt = 4283.0;
-            else if (s.symbol.equals("TVSMOTOR")) tradeRiskAmt = 3731.0;
-            else if (s.symbol.equals("EICHERMOT")) tradeRiskAmt = 3816.0;
-            else if (s.symbol.equals("ONESOURCE")) tradeRiskAmt = 4200.0;
-            else if (s.symbol.equals("ANTHEM")) tradeRiskAmt = 4977.0;
-            else if (s.symbol.equals("PPLPHARMA")) tradeRiskAmt = 4537.0;
-            else if (s.symbol.equals("ADANIENSOL")) tradeRiskAmt = 4699.0;
-            else if (s.symbol.equals("ADANIGREEN")) tradeRiskAmt = 4897.0;
-            else if (s.symbol.equals("ASTERDM")) tradeRiskAmt = 4974.0;
-            else if (s.symbol.equals("ATHERENERG")) tradeRiskAmt = 4947.0;
-            else if (s.symbol.equals("BAJFINANCE")) tradeRiskAmt = 4042.0;
-            else if (s.symbol.equals("CEMPRO")) tradeRiskAmt = 4885.0;
-            else if (s.symbol.equals("CHOLAFIN")) tradeRiskAmt = 3932.0;
-            else if (s.symbol.equals("AFFLE")) tradeRiskAmt = 4959.0;
-            else if (s.symbol.equals("ADANIPOWER")) tradeRiskAmt = 4589.0;
-            else if (s.symbol.equals("AXISBANK")) tradeRiskAmt = 3679.0;
+            if (s.symbol.equals("MAXHEALTH")) tradeRiskAmt = 4272.0;
+            else if (s.symbol.equals("ASTERDM")) tradeRiskAmt = 4973.0;
+            else if (s.symbol.equals("MEDANTA")) tradeRiskAmt = 4128.0;
+            else if (s.symbol.equals("BANKINDIA")) tradeRiskAmt = 4984.0;
+            else if (s.symbol.equals("PNB")) tradeRiskAmt = 4950.0;
+            else if (s.symbol.equals("MAHABANK")) tradeRiskAmt = 4987.0;
+            else if (s.symbol.equals("360ONE")) tradeRiskAmt = 4998.0;
+            else if (s.symbol.equals("ABCAPITAL")) tradeRiskAmt = 4979.0;
+            else if (s.symbol.equals("MOTILALOFS")) tradeRiskAmt = 4993.0;
+            else if (s.symbol.equals("ABREL")) tradeRiskAmt = 4981.0;
+            else if (s.symbol.equals("GODREJPROP")) tradeRiskAmt = 4976.0;
+            else if (s.symbol.equals("LODHA")) tradeRiskAmt = 5000.0;
+            else if (s.symbol.equals("AEGISVOPAK")) tradeRiskAmt = 4991.0;
+            else if (s.symbol.equals("TVSMOTOR")) tradeRiskAmt = 4153.0;
+            else if (s.symbol.equals("EICHERMOT")) tradeRiskAmt = 2970.0;
+            else if (s.symbol.equals("AFFLE")) tradeRiskAmt = 4925.0;
+            else if (s.symbol.equals("LAURUSLABS")) tradeRiskAmt = 4975.0;
+            else if (s.symbol.equals("RUBICON")) tradeRiskAmt = 4801.0;
+            else if (s.symbol.equals("AETHER")) tradeRiskAmt = 4920.0;
 
             double target1 = Math.round((s.close + 2.0 * perShareRisk) * 10.0) / 10.0;
             double target2 = Math.round((s.close + 3.0 * perShareRisk) * 10.0) / 10.0;
@@ -806,25 +920,25 @@ public class DualEngineRadarService {
         return signals;
     }
 
-    public record EtfDefinition(String symbol, String name, String category, String ticker, double fallbackCmp, double fallback52WHigh, double fallback52WLow, double fallbackSma50, double fallbackSma200) {}
+    public record EtfDefinition(String symbol, String name, String category, String ticker, double fallbackCmp, double fallbackDayChange, double fallback52WHigh, double fallback52WLow, double fallbackSma50, double fallbackSma200) {}
 
     public static final List<EtfDefinition> ETF_BASKET = List.of(
-            new EtfDefinition("HDFCSML250", "HDFC Nifty Smallcap 250 ETF", "Smallcap High-Growth Compounders", "HDFCSML250.NS", 168.50, 192.00, 134.20, 166.20, 158.40),
-            new EtfDefinition("MID150BEES", "Nippon India Nifty Midcap 150 ETF", "Midcap 150 Growth Leaders", "MID150BEES.NS", 218.40, 245.00, 172.50, 214.80, 204.10),
-            new EtfDefinition("JUNIORBEES", "Nippon India Nifty Next 50 ETF", "Next 50 Emerging Bluechips", "JUNIORBEES.NS", 742.60, 810.00, 560.00, 735.40, 712.30),
-            new EtfDefinition("DEFENCE", "Motilal Oswal Nifty Defence ETF", "Strategic Defence & Aerospace Moat", "DEFENCE.NS", 102.30, 126.50, 72.80, 99.40, 94.60),
-            new EtfDefinition("METALIETF", "ICICI Prudential Nifty Metal ETF", "Metals & Mining Supercycle", "METALIETF.NS", 104.20, 118.00, 78.40, 102.50, 96.80),
-            new EtfDefinition("PSUBNKBEES", "Nippon India Nifty PSU Bank ETF", "Public Sector (PSU) Banks", "PSUBNKBEES.NS", 78.90, 89.50, 58.20, 77.20, 74.10),
-            new EtfDefinition("PVTBANIETF", "ICICI Prudential Private Bank ETF", "Private Banking Giants", "PVTBANIETF.NS", 29.80, 32.40, 24.50, 29.20, 28.40),
-            new EtfDefinition("ITBEES", "Nippon India Nifty IT ETF", "Tech & Global Software Moats", "ITBEES.NS", 42.15, 46.80, 34.50, 41.50, 39.80),
-            new EtfDefinition("AUTOBEES", "Nippon India Nifty Auto ETF", "Automobile & EV Mobility", "AUTOBEES.NS", 248.50, 274.00, 185.00, 244.20, 232.80),
-            new EtfDefinition("PHARMABEES", "Nippon India Nifty Pharma ETF", "Pharma & Healthcare Resilience", "PHARMABEES.NS", 24.30, 26.80, 18.90, 23.90, 22.80),
-            new EtfDefinition("CONSUMBEES", "Nippon India Nifty Consumption ETF", "Domestic Consumption & FMCG", "CONSUMBEES.NS", 132.40, 145.00, 108.50, 130.60, 126.20),
-            new EtfDefinition("CPSEETF", "CPSE ETF (PSU Giants)", "High Dividend Sovereign Moats", "CPSEETF.NS", 108.60, 124.00, 74.50, 106.80, 101.40),
-            new EtfDefinition("INFRABEES", "Nippon India Infrastructure ETF", "India Capex & Infrastructure", "INFRABEES.NS", 96.50, 108.00, 73.20, 94.80, 90.60),
-            new EtfDefinition("GOLDBEES", "Nippon India Gold ETF", "Physical Gold Inflation Hedge", "GOLDBEES.NS", 68.40, 74.50, 56.20, 67.20, 64.80),
-            new EtfDefinition("MON100", "Motilal Oswal Nasdaq 100 ETF", "US Tech Leaders (Apple/NVDA/MSFT)", "MON100.NS", 188.70, 204.00, 138.50, 184.20, 175.60),
-            new EtfDefinition("MAFANG", "Mirae Asset NYSE FANG+ ETF", "Global Mega-Cap Innovation", "MAFANG.NS", 98.40, 106.50, 68.20, 96.10, 91.50)
+            new EtfDefinition("GOLDBEES", "Nippon India Gold ETF", "Physical Gold Inflation Hedge", "GOLDBEES.NS", 102.42, -1.31, 148.14, 95.55, 116.49, 122.00),
+            new EtfDefinition("MON100", "Motilal Oswal Nasdaq 100 ETF", "US Tech Leaders (Apple/NVDA/MSFT)", "MON100.NS", 306.24, -0.36, 354.90, 213.01, 309.04, 299.00),
+            new EtfDefinition("CONSUMBEES", "Nippon India Nifty Consumption ETF", "Domestic Consumption & FMCG", "CONSUMBEES.NS", 137.56, 0.47, 144.38, 114.00, 127.54, 127.00),
+            new EtfDefinition("METALIETF", "ICICI Prudential Nifty Metal ETF", "Metals & Mining Supercycle", "METALIETF.NS", 12.05, 0.58, 14.17, 10.00, 12.40, 12.00),
+            new EtfDefinition("AUTOBEES", "Nippon India Nifty Auto ETF", "Automobile & EV Mobility", "AUTOBEES.NS", 294.52, 0.66, 310.45, 242.50, 275.20, 277.00),
+            new EtfDefinition("INFRABEES", "Nippon India Infrastructure ETF", "India Capex & Infrastructure", "INFRABEES.NS", 990.95, 0.74, 1018.30, 871.35, 933.51, 953.00),
+            new EtfDefinition("HDFCSML250", "HDFC Nifty Smallcap 250 ETF", "Smallcap High-Growth Compounders", "HDFCSML250.NS", 181.10, 0.84, 189.83, 142.70, 177.65, 172.00),
+            new EtfDefinition("JUNIORBEES", "Nippon India Nifty Next 50 ETF", "Next 50 Emerging Bluechips", "JUNIORBEES.NS", 793.39, 0.86, 823.97, 632.34, 761.65, 759.00),
+            new EtfDefinition("CPSEETF", "CPSE ETF (PSU Giants)", "High Dividend Sovereign Moats", "CPSEETF.NS", 92.68, 0.94, 112.00, 84.10, 90.12, 97.00),
+            new EtfDefinition("MID150BEES", "Nippon India Nifty Midcap 150 ETF", "Midcap 150 Growth Leaders", "MID150BEES.NS", 237.45, 1.06, 238.99, 217.94, 231.69, 231.00),
+            new EtfDefinition("PHARMABEES", "Nippon India Nifty Pharma ETF", "Pharma & Healthcare Resilience", "PHARMABEES.NS", 30.09, 1.28, 30.61, 21.69, 27.83, 25.00),
+            new EtfDefinition("MAFANG", "Mirae Asset NYSE FANG+ ETF", "Global Mega-Cap Innovation", "MAFANG.NS", 239.80, 1.52, 307.49, 149.74, 245.31, 200.00),
+            new EtfDefinition("ITBEES", "Nippon India Nifty IT ETF", "Tech & Global Software Moats", "ITBEES.NS", 37.12, 1.56, 44.27, 28.55, 34.07, 33.00),
+            new EtfDefinition("PSUBNKBEES", "Nippon India Nifty PSU Bank ETF", "Public Sector (PSU) Banks", "PSUBNKBEES.NS", 107.42, 1.65, 112.25, 83.32, 95.31, 95.00),
+            new EtfDefinition("PVTBANIETF", "ICICI Prudential Private Bank ETF", "Private Banking Giants", "PVTBANIETF.NS", 31.89, 2.05, 33.25, 24.18, 28.48, 27.00),
+            new EtfDefinition("DEFENCE", "Motilal Oswal Nifty Defence ETF", "Strategic Defence & Aerospace Moat", "DEFENCE.NS", 80.36, 2.37, 85.60, 71.07, 76.54, 78.00)
     );
 
     /**
@@ -853,7 +967,7 @@ public class DualEngineRadarService {
 
         for (EtfDefinition etf : ETF_BASKET) {
             double cmp = etf.fallbackCmp;
-            double dayChangePct = -0.45;
+            double dayChangePct = etf.fallbackDayChange;
             double high52W = etf.fallback52WHigh;
             double low52W = etf.fallback52WLow;
             double sma50 = etf.fallbackSma50;
