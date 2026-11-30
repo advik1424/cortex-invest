@@ -155,6 +155,7 @@ export const radarApi = {
   getValueBuys: () => cachedGet('/radar/value-buys', {}, 60000),
   getSwingSignals: () => cachedGet('/radar/swing-signals', {}, 60000),
   getIntradaySignals: () => cachedGet('/radar/intraday-signals', {}, 60000),
+  getEtfBucket: () => cachedGet('/radar/etf-bucket', {}, 60000),
   getPortfolioAudit: () => cachedGet('/radar/portfolio-audit', {}, 60000),
 };
 

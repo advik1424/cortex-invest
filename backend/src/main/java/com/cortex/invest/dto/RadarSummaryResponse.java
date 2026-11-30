@@ -21,6 +21,7 @@ public class RadarSummaryResponse {
     private List<SwingRadarStockDto> swingSignals;
     private List<LongTermValueStockDto> top10ValueBuys;
     private List<IntradayRadarStockDto> intradaySignals;
+    private List<EtfRadarStockDto> etfBucket;
 
     // 15-Year Quantitative Backtesting Basket Summary
     private Double swingBasketWinRate;         // e.g. 78.2%

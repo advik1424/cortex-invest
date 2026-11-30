@@ -10,18 +10,19 @@ import {
 } from 'lucide-react';
 
 export default function RadarDualEngine({ onSelectTicker, onNavigateToFinancials, onNavigateToChart }) {
-  const [activeTab, setActiveTab] = useState('swing'); // 'intraday' | 'swing' | 'value'
+  const [activeTab, setActiveTab] = useState('swing'); // 'intraday' | 'swing' | 'value' | 'etf'
   const [summary, setSummary] = useState(null);
   const [valueBuys, setValueBuys] = useState([]);
   const [swingSignals, setSwingSignals] = useState([]);
   const [intradaySignals, setIntradaySignals] = useState([]);
+  const [etfBucket, setEtfBucket] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBucket, setSelectedBucket] = useState('ALL');
 
   // Stock Detail & AI Modal State
   const [selectedStock, setSelectedStock] = useState(null);
-  const [modalType, setModalType] = useState('swing'); // 'intraday' | 'swing' | 'value'
+  const [modalType, setModalType] = useState('swing'); // 'intraday' | 'swing' | 'value' | 'etf'
 
   // LLM AI Co-Pilot State
   const [aiQuestion, setAiQuestion] = useState('');
@@ -36,6 +37,7 @@ export default function RadarDualEngine({ onSelectTicker, onNavigateToFinancials
       setValueBuys(res.data.top10ValueBuys || []);
       setSwingSignals(res.data.swingSignals || []);
       setIntradaySignals(res.data.intradaySignals || []);
+      setEtfBucket(res.data.etfBucket || []);
     } catch (e) {
       console.error('Error fetching radar summary:', e);
     } finally {
@@ -141,6 +143,19 @@ export default function RadarDualEngine({ onSelectTicker, onNavigateToFinancials
       (item.sector || '').toLowerCase().includes(q) ||
       (item.setupType || '').toLowerCase().includes(q) ||
       (item.signal || '').toLowerCase().includes(q)
+    );
+  });
+
+  const filteredEtfBucket = etfBucket.filter((item) => {
+    const q = (searchQuery || '').trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (item.symbol || '').toLowerCase().includes(q) ||
+      (item.name || '').toLowerCase().includes(q) ||
+      (item.category || '').toLowerCase().includes(q) ||
+      (item.signal || '').toLowerCase().includes(q) ||
+      (item.actionPlan || '').toLowerCase().includes(q) ||
+      (item.portfolioStatus || '').toLowerCase().includes(q)
     );
   });
 
@@ -256,11 +271,22 @@ export default function RadarDualEngine({ onSelectTicker, onNavigateToFinancials
               <Scale className="w-3.5 h-3.5 text-emerald-400" />
               <span>Long-Term Value (Top 10 Curated Buys)</span>
             </button>
+            <button
+              onClick={() => setActiveTab('etf')}
+              className={`flex-1 sm:flex-none px-3.5 py-2 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activeTab === 'etf'
+                  ? 'bg-emerald-700 text-white shadow-xs font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-750'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 text-emerald-300" />
+              <span>All-Weather ETF (16 Core ETFs)</span>
+            </button>
           </div>
 
           <div className="text-xs text-slate-400 font-sans flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Strict Discipline: 10 Intraday • 22 Swing • 10 Value Active</span>
+            <span>Strict Discipline: 10 Intraday • 22 Swing • 10 Value • 16 ETFs Active</span>
           </div>
         </div>
       </div>
@@ -296,12 +322,12 @@ export default function RadarDualEngine({ onSelectTicker, onNavigateToFinancials
                 Institutional Swing Execution Rules (App Script Parity):
               </span>
               <span>
-                Price capped &le; ₹3,000. Top 4 Themes (12 Stocks) + 8-10 Market Alpha &amp; Volume Buzzers. Max 5-6 Open Positions (Total risk &le; 6%). Automated Breakeven Lock at +1.0R gain trails stop loss to cost + 0.1R profit. 10-Day momentum time stop. Risk per trade fixed at 1% (₹5,000).
+                Price capped &le; ₹3,000. Top 4 Themes (12 Stocks) + 8-10 Market Alpha &amp; Volume Buzzers. Max 5-6 Open Positions (Total risk &le; 6%). Automated Breakeven Lock at +1.0R gain trails stop loss to cost + 0.1R profit. Strict 15-day work plan time stop. Risk per trade fixed at 1% (₹5,000).
               </span>
             </div>
           </div>
           <div className="text-[11px] font-mono font-bold bg-white border border-indigo-300 px-3 py-1.5 rounded-lg text-indigo-800 shrink-0">
-            Risk: 1.0% (₹5,000) / Trade
+            Risk: 1.0% (₹5,000) / Trade | 15-Day Stop
           </div>
         </div>
       )}
@@ -321,6 +347,25 @@ export default function RadarDualEngine({ onSelectTicker, onNavigateToFinancials
           </div>
           <div className="text-[11px] font-mono font-bold bg-white border border-emerald-300 px-3 py-1.5 rounded-lg text-emerald-800 shrink-0">
             Top 10 Curated Value Buys
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'etf' && (
+        <div className="bg-emerald-50/90 border border-emerald-300 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-emerald-950 font-sans">
+          <div className="flex items-start gap-2.5">
+            <Layers className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-extrabold uppercase tracking-wider block text-emerald-900">
+                All-Weather Tactical ETF Bucket (16 Core ETFs - App Script Parity):
+              </span>
+              <span>
+                16 Institutional Core ETFs (US Tech, Midcap 150, Smallcap 250, Defence, Metals, PSU Banks, Private Banks, Auto, IT, Pharma, Consumption, CPSE, Infra, Gold). Excludes Silver and Nifty 50. Accumulate on 1.5% - 3%+ dips or 200 SMA support with 15% - 30% staggered tranches. Cross-matched with personal portfolio for Averaging Down.
+              </span>
+            </div>
+          </div>
+          <div className="text-[11px] font-mono font-bold bg-white border border-emerald-400 px-3 py-1.5 rounded-lg text-emerald-800 shrink-0">
+            16 Core ETFs • Tranche Accumulation
           </div>
         </div>
       )}
@@ -668,6 +713,15 @@ export default function RadarDualEngine({ onSelectTicker, onNavigateToFinancials
                       <span className="text-[11px] text-slate-500 block truncate max-w-[150px]">
                         {stock.company}
                       </span>
+                      {stock.isOwned ? (
+                        <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 mt-0.5">
+                          💼 In Portfolio ({stock.portfolioQty} @ ₹{stock.portfolioAvgPrice?.toFixed(1)})
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[9px] text-slate-400 mt-0.5">
+                          ✨ Fresh Buy Zone
+                        </span>
+                      )}
                     </td>
                     <td className="py-3.5 px-3">
                       <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
@@ -727,6 +781,138 @@ export default function RadarDualEngine({ onSelectTicker, onNavigateToFinancials
                         <Sparkles className="w-3 h-3 text-[#0F766E]" />
                         <span>Tranche &amp; AI</span>
                       </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* TAB 4: ALL-WEATHER TACTICAL ETF BUCKET (16 CORE ETFS)          */}
+      {/* ============================================================== */}
+      {activeTab === 'etf' && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs divide-y divide-slate-100">
+              <thead className="bg-[#1B5E20] text-white uppercase text-[10px] font-mono tracking-wider">
+                <tr>
+                  <th className="py-3 px-3 text-center">Rank</th>
+                  <th className="py-3 px-4">Symbol &amp; ETF Name</th>
+                  <th className="py-3 px-3">Asset Category</th>
+                  <th className="py-3 px-3 text-right">CMP (₹)</th>
+                  <th className="py-3 px-3 text-right">Today Chg</th>
+                  <th className="py-3 px-3 text-right">52W High</th>
+                  <th className="py-3 px-3 text-right">Discount</th>
+                  <th className="py-3 px-3 text-right">50 SMA</th>
+                  <th className="py-3 px-3 text-right">200 SMA</th>
+                  <th className="py-3 px-2 text-center">RSI</th>
+                  <th className="py-3 px-3">Portfolio Status</th>
+                  <th className="py-3 px-3 text-center">Institutional Signal</th>
+                  <th className="py-3 px-4">Action Plan &amp; Suggested Tranche</th>
+                  <th className="py-3 px-3 text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-sans">
+                {filteredEtfBucket.map((etf) => (
+                  <tr
+                    key={etf.symbol}
+                    className="hover:bg-slate-50/90 transition-colors group"
+                  >
+                    <td className="py-3.5 px-3 text-center font-bold text-slate-500 font-mono">
+                      #{etf.rank}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">
+                          {etf.symbol}
+                        </span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 block truncate max-w-[170px]" title={etf.name}>
+                        {etf.name}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <span className="text-[10px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded block max-w-[150px] truncate" title={etf.category}>
+                        {etf.category}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono font-bold text-slate-900">
+                      ₹{etf.cmp?.toFixed(2)}
+                    </td>
+                    <td className={`py-3.5 px-3 text-right font-mono font-bold ${
+                      (etf.dayChangePct || 0) < 0 ? 'text-rose-600' : 'text-emerald-700'
+                    }`}>
+                      {(etf.dayChangePct || 0) >= 0 ? '+' : ''}{etf.dayChangePct?.toFixed(2)}%
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono text-slate-600">
+                      ₹{etf.high52W?.toFixed(2)}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono font-bold text-rose-600">
+                      -{etf.discountPct?.toFixed(1)}%
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono text-slate-600">
+                      ₹{etf.sma50?.toFixed(1)}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono text-slate-600">
+                      ₹{etf.sma200?.toFixed(1)}
+                    </td>
+                    <td className="py-3.5 px-2 text-center font-mono font-bold text-slate-800">
+                      {etf.rsi14?.toFixed(1)}
+                    </td>
+                    <td className="py-3.5 px-3">
+                      {etf.isOwned ? (
+                        <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded border ${
+                          (etf.portfolioMtmPct || 0) < 0
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        }`}>
+                          {etf.portfolioStatus}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400 font-medium">
+                          ✨ Watchlist (Not Held)
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-3 text-center">
+                      <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider inline-block border ${
+                        etf.signal?.includes('AVERAGE DOWN')
+                          ? 'bg-rose-100 text-rose-900 border-rose-300 font-black'
+                          : etf.signal?.includes('ADD') || etf.signal?.includes('ACCUMULATE')
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                          : etf.signal?.includes('TACTICAL')
+                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                      }`}>
+                        {etf.signal}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-[11px] text-slate-700 max-w-[280px]">
+                      <div className="font-semibold">{etf.actionPlan}</div>
+                      <div className="mt-1">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200">
+                          {etf.suggestedTranche}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3 text-center">
+                      <div className="flex items-center justify-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectTicker(etf.symbol);
+                            if (onNavigateToChart) onNavigateToChart();
+                          }}
+                          className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold transition-colors cursor-pointer"
+                          title="Open Chart"
+                        >
+                          Chart
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

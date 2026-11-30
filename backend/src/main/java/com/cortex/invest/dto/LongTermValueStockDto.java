@@ -59,6 +59,13 @@ public class LongTermValueStockDto {
     private Double dcfFairValue;              // DCF intrinsic valuation
     private Double fiveYearMultiplier;        // 5-Year historical compounding multiplier (e.g. 2.8x)
 
+    // Portfolio Connection & Averaging Match
+    private Boolean isOwned;                  // true if stock is already in user's portfolio
+    private String portfolioStatus;           // "IN PORTFOLIO (Avg: ₹... | ... shares)" or "FRESH ENTRY"
+    private Double portfolioAvgPrice;         // User's average buy price
+    private Integer portfolioQty;             // User's current holding quantity
+    private Double portfolioMtmPct;           // Current MTM P&L % on existing position
+
     // News & Corporate Concall Catalyst Intelligence
     private String newsSentiment;      // "BULLISH (LONG-TERM)", "STRUCTURAL ACCUMULATION"
     private Double newsSentimentScore; // 0.82

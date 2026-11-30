@@ -25,17 +25,19 @@ public class RadarController {
         List<LongTermValueStockDto> valueBuys = dualEngineRadarService.getTop10LongTermValueBuys();
         List<SwingRadarStockDto> swingSignals = dualEngineRadarService.getSwingTradingSignals();
         List<IntradayRadarStockDto> intradaySignals = dualEngineRadarService.getIntradayTradingSignals();
+        List<EtfRadarStockDto> etfBucket = dualEngineRadarService.getEtfRadarSignals();
 
         return RadarSummaryResponse.builder()
                 .marketRegime("BULLISH (Full Size)")
                 .niftyClose(25349.7)
                 .nifty200Sma(23997.4)
                 .riskPerTradePct(1.0)
-                .tradingRulesSummary("Price Capped ≤ ₹3,000 | Top 4 Themes (12 Stocks) + 8-10 Market Alpha & IPOs | Max 5-6 Open Positions (Risk <=6%) | BE @ +1R | 10-Day Stop")
+                .tradingRulesSummary("Price Capped ≤ ₹3,000 | Top 4 Themes (12 Stocks) + 8-10 Market Alpha & IPOs | Max 5-6 Open Positions (Risk <=6%) | BE @ +1R | 15-Day Work Plan Time Stop | 16 All-Weather Tactical ETFs")
                 .topThemes(List.of("PSU Bank", "Capital Markets & Broking", "Auto OEMs", "Pharmaceuticals", "Power & Utilities"))
                 .swingSignals(swingSignals)
                 .top10ValueBuys(valueBuys)
                 .intradaySignals(intradaySignals)
+                .etfBucket(etfBucket)
                 .swingBasketWinRate(78.5)
                 .swingBasketProfitFactor(2.82)
                 .swingBasketSampleSize(26400)
@@ -43,6 +45,11 @@ public class RadarController {
                 .longTermBasketWinRate3Y(88.0)
                 .longTermBasketProfitFactor(3.30)
                 .build();
+    }
+
+    @GetMapping("/etf-bucket")
+    public List<EtfRadarStockDto> getEtfBucket() {
+        return dualEngineRadarService.getEtfRadarSignals();
     }
 
     @GetMapping("/intraday-signals")
@@ -84,9 +91,11 @@ public class RadarController {
             case "trade-tracker" -> result = scheduledRadarTriggersService.runTradeTracker();
             case "long-term-radar" -> result = scheduledRadarTriggersService.runLongTermRadar();
             case "portfolio-audit" -> result = scheduledRadarTriggersService.runPortfolioAudit();
+            case "etf-daily-radar" -> result = scheduledRadarTriggersService.runEtfDailyRadar();
+            case "intraday-15m-scan" -> result = scheduledRadarTriggersService.runIntraday15mScan();
             case "weekend-sector-radar" -> result = scheduledRadarTriggersService.runWeeklySectorRadar();
             default -> {
-                return Map.of("status", "ERROR", "message", "Unknown trigger: " + triggerName + ". Valid triggers: pre-market-sync, daily-swing-scan, trade-tracker, long-term-radar, portfolio-audit, weekend-sector-radar, all");
+                return Map.of("status", "ERROR", "message", "Unknown trigger: " + triggerName + ". Valid triggers: pre-market-sync, daily-swing-scan, trade-tracker, long-term-radar, portfolio-audit, etf-daily-radar, intraday-15m-scan, weekend-sector-radar, all");
             }
         }
         return Map.of("status", "SUCCESS", "trigger", triggerName, "result", result);

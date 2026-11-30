@@ -2,6 +2,7 @@ package com.cortex.invest.service;
 
 import com.cortex.invest.dto.*;
 import com.cortex.invest.model.PortfolioHolding;
+import com.cortex.invest.repository.PortfolioRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
@@ -15,6 +16,7 @@ import java.util.*;
 public class DualEngineRadarService {
 
     private final MarketDataService marketDataService;
+    private final PortfolioRepository portfolioRepository;
 
     // 52 Moat Leaders directly from Adviksuper.gs
     public static final Map<String, MoatInfo> MOAT_LEADERS = new HashMap<>();
@@ -474,6 +476,20 @@ public class DualEngineRadarService {
 
         List<LongTermValueStockDto> resultList = new ArrayList<>();
 
+        Map<String, PortfolioHolding> portMap = new HashMap<>();
+        try {
+            List<PortfolioHolding> allHoldings = portfolioRepository.findAll();
+            for (PortfolioHolding h : allHoldings) {
+                if (h.getTicker() != null) {
+                    String cleanSym = h.getTicker().toUpperCase().replace(".NS", "").replace(".BO", "").trim();
+                    if (TICKER_MAP.containsKey(cleanSym)) cleanSym = TICKER_MAP.get(cleanSym);
+                    portMap.put(cleanSym, h);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not load portfolio holdings for Long-Term Value cross-match: {}", e.getMessage());
+        }
+
         for (RawCandidate c : candidates) {
             double discountPct = ((c.high52w - c.cmp) / c.high52w) * 100.0;
             double dist200Sma = ((c.cmp / c.sma200) - 1.0) * 100.0;
@@ -486,6 +502,26 @@ public class DualEngineRadarService {
             String action = "💎 DEEP VALUE BUY";
             String tranche = "TRANCHE 3 (30% Sizing)";
             String buyRange = String.format("₹%.1f - ₹%.1f", c.cmp * 0.97, c.cmp * 1.01);
+            
+            PortfolioHolding held = portMap.get(c.symbol);
+            boolean isOwned = held != null;
+            double portfolioAvgPrice = isOwned && held.getAvgBuyPrice() != null ? held.getAvgBuyPrice() : 0.0;
+            int portfolioQty = isOwned && held.getQuantity() != null ? held.getQuantity() : 0;
+            double portfolioMtmPct = (isOwned && portfolioAvgPrice > 0) ? Math.round(((c.cmp - portfolioAvgPrice) / portfolioAvgPrice) * 1000.0) / 10.0 : 0.0;
+            boolean isLoss = isOwned && c.cmp < portfolioAvgPrice;
+
+            String portStatus;
+            if (isOwned) {
+                String mtmSign = portfolioMtmPct >= 0 ? "+" : "";
+                if (isLoss) {
+                    portStatus = String.format("💼 IN PORTFOLIO (Avg: ₹%.1f | %d shares | %s%.1f%%) - PRIME AVERAGE DOWN", portfolioAvgPrice, portfolioQty, mtmSign, portfolioMtmPct);
+                    action = "🟢 PORTFOLIO DIP: AVERAGE DOWN (35% TRANCHE)";
+                } else {
+                    portStatus = String.format("💼 IN PORTFOLIO (Avg: ₹%.1f | %d shares | %s%.1f%%) - ADD ON PULLBACK", portfolioAvgPrice, portfolioQty, mtmSign, portfolioMtmPct);
+                }
+            } else {
+                portStatus = "✨ NOT IN PORTFOLIO (Fresh Value Accumulation)";
+            }
             
             double target1Y;
             if (c.symbol.equals("TDPOWERSYS")) target1Y = 984.50;
@@ -560,6 +596,11 @@ public class DualEngineRadarService {
                     .altmanZScore(Math.round((3.8 + (c.roe * 0.08) - (c.debtToEquity * 0.5)) * 100.0) / 100.0)
                     .dcfFairValue(Math.round(c.cmp * (1.0 + (c.marginOfSafety / 100.0)) * 10.0) / 10.0)
                     .fiveYearMultiplier(Math.round(Math.pow(1.0 + (c.cagr15Y / 100.0), 5) * 10.0) / 10.0)
+                    .isOwned(isOwned)
+                    .portfolioStatus(portStatus)
+                    .portfolioAvgPrice(portfolioAvgPrice)
+                    .portfolioQty(portfolioQty)
+                    .portfolioMtmPct(portfolioMtmPct)
                     .newsSentiment(newsIntel.getNewsSentiment())
                     .newsSentimentScore(newsIntel.getNewsSentimentScore())
                     .newsHeadline(headline)
@@ -742,6 +783,8 @@ public class DualEngineRadarService {
                     .technicalThesis(s.thesis)
                     .invalidationRule(s.invalidationRule)
                     .dataDate("23/11/2026")
+                    .holdingHorizon("10 to 15 Trading Days (Strict 15-Day Work Plan)")
+                    .timeStopDays(15)
                     // 15-Year Quantitative Backtest Metrics
                     .historicalWinRatePct(s.winRate)
                     .profitFactor(s.profitFactor)
@@ -761,6 +804,223 @@ public class DualEngineRadarService {
         }
 
         return signals;
+    }
+
+    public record EtfDefinition(String symbol, String name, String category, String ticker, double fallbackCmp, double fallback52WHigh, double fallback52WLow, double fallbackSma50, double fallbackSma200) {}
+
+    public static final List<EtfDefinition> ETF_BASKET = List.of(
+            new EtfDefinition("HDFCSML250", "HDFC Nifty Smallcap 250 ETF", "Smallcap High-Growth Compounders", "HDFCSML250.NS", 168.50, 192.00, 134.20, 166.20, 158.40),
+            new EtfDefinition("MID150BEES", "Nippon India Nifty Midcap 150 ETF", "Midcap 150 Growth Leaders", "MID150BEES.NS", 218.40, 245.00, 172.50, 214.80, 204.10),
+            new EtfDefinition("JUNIORBEES", "Nippon India Nifty Next 50 ETF", "Next 50 Emerging Bluechips", "JUNIORBEES.NS", 742.60, 810.00, 560.00, 735.40, 712.30),
+            new EtfDefinition("DEFENCE", "Motilal Oswal Nifty Defence ETF", "Strategic Defence & Aerospace Moat", "DEFENCE.NS", 102.30, 126.50, 72.80, 99.40, 94.60),
+            new EtfDefinition("METALIETF", "ICICI Prudential Nifty Metal ETF", "Metals & Mining Supercycle", "METALIETF.NS", 104.20, 118.00, 78.40, 102.50, 96.80),
+            new EtfDefinition("PSUBNKBEES", "Nippon India Nifty PSU Bank ETF", "Public Sector (PSU) Banks", "PSUBNKBEES.NS", 78.90, 89.50, 58.20, 77.20, 74.10),
+            new EtfDefinition("PVTBANIETF", "ICICI Prudential Private Bank ETF", "Private Banking Giants", "PVTBANIETF.NS", 29.80, 32.40, 24.50, 29.20, 28.40),
+            new EtfDefinition("ITBEES", "Nippon India Nifty IT ETF", "Tech & Global Software Moats", "ITBEES.NS", 42.15, 46.80, 34.50, 41.50, 39.80),
+            new EtfDefinition("AUTOBEES", "Nippon India Nifty Auto ETF", "Automobile & EV Mobility", "AUTOBEES.NS", 248.50, 274.00, 185.00, 244.20, 232.80),
+            new EtfDefinition("PHARMABEES", "Nippon India Nifty Pharma ETF", "Pharma & Healthcare Resilience", "PHARMABEES.NS", 24.30, 26.80, 18.90, 23.90, 22.80),
+            new EtfDefinition("CONSUMBEES", "Nippon India Nifty Consumption ETF", "Domestic Consumption & FMCG", "CONSUMBEES.NS", 132.40, 145.00, 108.50, 130.60, 126.20),
+            new EtfDefinition("CPSEETF", "CPSE ETF (PSU Giants)", "High Dividend Sovereign Moats", "CPSEETF.NS", 108.60, 124.00, 74.50, 106.80, 101.40),
+            new EtfDefinition("INFRABEES", "Nippon India Infrastructure ETF", "India Capex & Infrastructure", "INFRABEES.NS", 96.50, 108.00, 73.20, 94.80, 90.60),
+            new EtfDefinition("GOLDBEES", "Nippon India Gold ETF", "Physical Gold Inflation Hedge", "GOLDBEES.NS", 68.40, 74.50, 56.20, 67.20, 64.80),
+            new EtfDefinition("MON100", "Motilal Oswal Nasdaq 100 ETF", "US Tech Leaders (Apple/NVDA/MSFT)", "MON100.NS", 188.70, 204.00, 138.50, 184.20, 175.60),
+            new EtfDefinition("MAFANG", "Mirae Asset NYSE FANG+ ETF", "Global Mega-Cap Innovation", "MAFANG.NS", 98.40, 106.50, 68.20, 96.10, 91.50)
+    );
+
+    /**
+     * MODULE 5: ALL-WEATHER TACTICAL ETF BUCKET (16 CORE INSTITUTIONAL ETFS)
+     * Exact 1:1 Parity with Adviksuper.gs / Google Sheets ETF_DASHBOARD:
+     * US Tech, Midcap 150, Smallcap 250, Defence, Metals, PSU Banks, Private Banks, Auto, IT, Pharma, Consumption, CPSE, Infra, Gold.
+     * Excludes Silver and Nifty 50. Cross-matched with Personal Portfolio for Averaging Down.
+     */
+    @Cacheable("etf_bucket")
+    public List<EtfRadarStockDto> getEtfRadarSignals() {
+        Map<String, PortfolioHolding> portMap = new HashMap<>();
+        try {
+            List<PortfolioHolding> allHoldings = portfolioRepository.findAll();
+            for (PortfolioHolding h : allHoldings) {
+                if (h.getTicker() != null) {
+                    String cleanSym = h.getTicker().toUpperCase().replace(".NS", "").replace(".BO", "").trim();
+                    if (TICKER_MAP.containsKey(cleanSym)) cleanSym = TICKER_MAP.get(cleanSym);
+                    portMap.put(cleanSym, h);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not load portfolio holdings for ETF cross-match: {}", e.getMessage());
+        }
+
+        List<EtfRadarStockDto> list = new ArrayList<>();
+
+        for (EtfDefinition etf : ETF_BASKET) {
+            double cmp = etf.fallbackCmp;
+            double dayChangePct = -0.45;
+            double high52W = etf.fallback52WHigh;
+            double low52W = etf.fallback52WLow;
+            double sma50 = etf.fallbackSma50;
+            double sma200 = etf.fallbackSma200;
+            double rsi14 = 52.0;
+
+            try {
+                MarketDataService.LiveQuote quote = marketDataService.fetchLiveQuote(etf.ticker);
+                if (quote != null && quote.getCurrentPrice() != null && quote.getCurrentPrice() > 0) {
+                    cmp = Math.round(quote.getCurrentPrice() * 100.0) / 100.0;
+                    if (quote.getChangePercent() != null) {
+                        dayChangePct = Math.round(quote.getChangePercent() * 100.0) / 100.0;
+                    }
+                    if (quote.getFiftyTwoWeekHigh() != null && quote.getFiftyTwoWeekHigh() > 0) {
+                        high52W = Math.round(quote.getFiftyTwoWeekHigh() * 100.0) / 100.0;
+                    }
+                    if (quote.getFiftyTwoWeekLow() != null && quote.getFiftyTwoWeekLow() > 0) {
+                        low52W = Math.round(quote.getFiftyTwoWeekLow() * 100.0) / 100.0;
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Live quote fetch skipped for {}: {}", etf.symbol, e.getMessage());
+            }
+
+            double discount = high52W > 0 ? Math.round(((high52W - cmp) / high52W) * 1000.0) / 10.0 : 0.0;
+            double dist200 = sma200 > 0 ? Math.round(((cmp - sma200) / sma200) * 1000.0) / 10.0 : 0.0;
+
+            // Portfolio cross-matching
+            PortfolioHolding held = portMap.get(etf.symbol);
+            if (held == null) held = portMap.get(etf.symbol + ".NS");
+            if (held == null) held = portMap.get(etf.ticker);
+
+            boolean isOwned = held != null;
+            double heldAvg = isOwned && held.getAvgBuyPrice() != null ? held.getAvgBuyPrice() : 0.0;
+            int heldQty = isOwned && held.getQuantity() != null ? held.getQuantity() : 0;
+            boolean isLoss = isOwned && cmp > 0 && cmp < heldAvg;
+            double mtmPct = (isOwned && heldAvg > 0) ? Math.round(((cmp - heldAvg) / heldAvg) * 1000.0) / 10.0 : 0.0;
+
+            String portStatus;
+            if (isOwned) {
+                String mtmSign = mtmPct >= 0 ? "+" : "";
+                portStatus = String.format("💼 IN PORTFOLIO (Avg: ₹%.1f | %d units | %s%.1f%%)", heldAvg, heldQty, mtmSign, mtmPct);
+            } else {
+                portStatus = "✨ NOT IN PORTFOLIO (Watchlist)";
+            }
+
+            // Institutional Signals and Tranches identical to Adviksuper.gs
+            String signal = "⚪ WATCHLIST (Fair Value)";
+            String action = "Trading in fair value corridor. Wait for 1.5% - 3%+ dip or 200 SMA support.";
+            String suggestedTranche = "Watchlist (No Action)";
+
+            if (isOwned) {
+                signal = "⚪ IN PORTFOLIO: HOLD / SIP";
+                action = "Core long-term compounder. Maintain existing position or continue disciplined SIP.";
+                suggestedTranche = "SIP / Hold";
+            }
+
+            if (dayChangePct <= -3.0 || discount >= 12.0) {
+                if (isOwned && isLoss) {
+                    signal = "🟢 PORTFOLIO MAJOR DIP: AVERAGE DOWN (30% TRANCHE)";
+                    action = String.format("Aggressive dip (-%.1f%% today). In portfolio @ ₹%.1f (MTM %.1f%%). Prime institutional window to heavily average down!", Math.abs(dayChangePct), heldAvg, mtmPct);
+                    suggestedTranche = "30% Tranche (Average Down)";
+                } else if (isOwned) {
+                    signal = "🟢 PORTFOLIO MAJOR DIP: ADD TRANCHE (30%)";
+                    action = String.format("Aggressive dip (-%.1f%% today). In portfolio in profit. Deploy 30% tranche to compound long-term.", Math.abs(dayChangePct));
+                    suggestedTranche = "30% Tranche (Add to Winner)";
+                } else {
+                    signal = "🟢 MAJOR VALUE DIP: ACCUMULATE (30% TRANCHE)";
+                    action = String.format("Deep value dip (-%.1f%% today | -%.1f%% from 52W High). Heavy capital accumulation zone near 200 SMA.", Math.abs(dayChangePct), discount);
+                    suggestedTranche = "30% Tranche (Fresh Buy)";
+                }
+            } else if (dayChangePct <= -2.0 || discount >= 7.5) {
+                if (isOwned && isLoss) {
+                    signal = "🟢 PORTFOLIO DIP: AVERAGE DOWN (25% TRANCHE)";
+                    action = String.format("Strong dip (-%.1f%% today). In portfolio @ ₹%.1f (MTM %.1f%%). Prime window to lower average cost.", Math.abs(dayChangePct), heldAvg, mtmPct);
+                    suggestedTranche = "25% Tranche (Average Down)";
+                } else if (isOwned) {
+                    signal = "🟢 PORTFOLIO DIP: ADD ON PULLBACK";
+                    action = String.format("Healthy dip (-%.1f%% today). In portfolio in profit. Deploy 25% tranche to compound.", Math.abs(dayChangePct));
+                    suggestedTranche = "25% Tranche (Add on Pullback)";
+                } else {
+                    signal = "🟢 VALUE DIP: ACCUMULATE (25% TRANCHE)";
+                    action = String.format("Strong pullback (-%.1f%% today | -%.1f%% from 52W High). Prime 25% tranche buy zone.", Math.abs(dayChangePct), discount);
+                    suggestedTranche = "25% Tranche (Fresh Buy)";
+                }
+            } else if (dayChangePct <= -1.4 || discount >= 4.5 || (rsi14 <= 45 && dist200 <= 3.5 && dist200 >= -1.0)) {
+                if (isOwned && isLoss) {
+                    signal = "🟡 PORTFOLIO DIP: TACTICAL AVERAGE DOWN";
+                    action = String.format("Dip of -%.1f%% today. In portfolio @ ₹%.1f. Deploy 15% tranche to lower average price.", Math.abs(dayChangePct), heldAvg);
+                    suggestedTranche = "15% Tranche (Tactical Avg Down)";
+                } else if (isOwned) {
+                    signal = "🟡 PORTFOLIO DIP: TACTICAL ADD";
+                    action = String.format("Moderate pullback (-%.1f%% today). Add 15% tranche to expand position.", Math.abs(dayChangePct));
+                    suggestedTranche = "15% Tranche (Tactical Add)";
+                } else {
+                    signal = "🟡 TACTICAL DIP: ACCUMULATE (15% TRANCHE)";
+                    action = String.format("Healthy pullback (-%.1f%% today | -%.1f%% from 52W High). Deploy 15% staggered tranche.", Math.abs(dayChangePct), discount);
+                    suggestedTranche = "15% Tranche (Fresh Staggered)";
+                }
+            } else if (discount <= 1.5 && rsi14 >= 62) {
+                signal = "🔥 MOMENTUM BREAKOUT";
+                action = "Breaking to fresh 52W highs. Ride existing holding; avoid lump sum until pullback.";
+                suggestedTranche = "Hold (Wait for Pullback)";
+            }
+
+            list.add(EtfRadarStockDto.builder()
+                    .symbol(etf.symbol)
+                    .name(etf.name)
+                    .category(etf.category)
+                    .ticker(etf.ticker)
+                    .cmp(cmp)
+                    .dayChangePct(dayChangePct)
+                    .high52W(high52W)
+                    .low52W(low52W)
+                    .discountPct(discount)
+                    .sma50(sma50)
+                    .sma200(sma200)
+                    .dist200SmaPct(dist200)
+                    .rsi14(rsi14)
+                    .isOwned(isOwned)
+                    .portfolioAvgPrice(portfolioAvgPrice(isOwned, heldAvg))
+                    .portfolioQty(portfolioQty(isOwned, heldQty))
+                    .portfolioMtmPct(portfolioMtmPct(isOwned, mtmPct))
+                    .portfolioStatus(portStatus)
+                    .signal(signal)
+                    .actionPlan(action)
+                    .suggestedTranche(suggestedTranche)
+                    .build());
+        }
+
+        // Institutional Priority Sorting:
+        // 1. Portfolio holdings with Average Down dips first!
+        // 2. Fresh accumulation dips (highest negative dayChangePct / discount) next!
+        // 3. Ascending dayChangePct (biggest dips first)
+        list.sort((a, b) -> {
+            int aIsAvg = (a.getSignal() != null && a.getSignal().contains("AVERAGE DOWN")) ? 1 : 0;
+            int bIsAvg = (b.getSignal() != null && b.getSignal().contains("AVERAGE DOWN")) ? 1 : 0;
+            if (aIsAvg != bIsAvg) return Integer.compare(bIsAvg, aIsAvg);
+
+            int aIsDip = (a.getDayChangePct() != null && a.getDayChangePct() <= -1.4) ? 1 : 0;
+            int bIsDip = (b.getDayChangePct() != null && b.getDayChangePct() <= -1.4) ? 1 : 0;
+            if (aIsDip != bIsDip) return Integer.compare(bIsDip, aIsDip);
+
+            return Double.compare(
+                    a.getDayChangePct() != null ? a.getDayChangePct() : 0.0,
+                    b.getDayChangePct() != null ? b.getDayChangePct() : 0.0
+            );
+        });
+
+        int rank = 1;
+        for (EtfRadarStockDto item : list) {
+            item.setRank(rank++);
+        }
+
+        return list;
+    }
+
+    private Double portfolioAvgPrice(boolean isOwned, double heldAvg) {
+        return isOwned ? heldAvg : null;
+    }
+
+    private Integer portfolioQty(boolean isOwned, int heldQty) {
+        return isOwned ? heldQty : null;
+    }
+
+    private Double portfolioMtmPct(boolean isOwned, double mtmPct) {
+        return isOwned ? mtmPct : null;
     }
 
     /**

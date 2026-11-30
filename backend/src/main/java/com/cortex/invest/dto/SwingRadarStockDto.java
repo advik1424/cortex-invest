@@ -41,6 +41,8 @@ public class SwingRadarStockDto {
     private String technicalThesis;
     private String invalidationRule;   // Rule that invalidates setup
     private String dataDate;
+    private String holdingHorizon;     // "10 to 15 Trading Days (Strict 15-Day Work Plan)"
+    private Integer timeStopDays;      // 15 Trading Days Time Stop Exit
 
     // 15-Year Quantitative Backtest Metrics (65% - 85% Win-Rate Filter)
     private Double historicalWinRatePct;   // 65.0% - 85.0%

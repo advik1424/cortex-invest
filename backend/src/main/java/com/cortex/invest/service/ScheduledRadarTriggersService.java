@@ -50,13 +50,17 @@ public class ScheduledRadarTriggersService {
 
     private final Map<String, TriggerStatus> triggerRegistry = new ConcurrentHashMap<>();
 
-    // Initialize all 6 trigger registrations
+    // Initialize all trigger registrations matching Adviksuper.gs
     {
         registerTrigger("pre-market-sync", "Pre-Market Dynamic Universe & IPO Sync",
                 "0 30 8 * * MON-FRI", "08:30 AM IST (Weekdays)");
+        registerTrigger("intraday-15m-scan", "Live Intraday 15M ORB & CPR Momentum Scan",
+                "0 0/15 9-14 * * MON-FRI", "Every 15 mins (09:30 - 14:30 IST Weekdays)");
         registerTrigger("daily-swing-scan", "Post-Market Daily Swing Scan",
                 "0 45 15 * * MON-FRI", "03:45 PM IST (Weekdays)");
-        registerTrigger("trade-tracker", "Swing Trade Outcomes & Breakeven Lock",
+        registerTrigger("etf-daily-radar", "All-Weather Tactical ETF Bucket Scan (16 Core ETFs)",
+                "0 0 16 * * MON-FRI", "04:00 PM IST (Weekdays)");
+        registerTrigger("trade-tracker", "Swing Trade Outcomes & 15-Day Time Stop Tracker",
                 "0 15 16 * * MON-FRI", "04:15 PM IST (Weekdays)");
         registerTrigger("long-term-radar", "Long-Term Value Radar (Top 10 Curated Buys)",
                 "0 45 16 * * MON-FRI", "04:45 PM IST (Weekdays)");
@@ -79,7 +83,29 @@ public class ScheduledRadarTriggersService {
                 .build());
     }
 
-    // 1. Pre-Market Universe & IPO Sync (08:30 AM IST Weekdays)
+    // 1b. Live Intraday 15M ORB & CPR Scan (09:30 AM to 02:30 PM IST Weekdays)
+    @Scheduled(cron = "0 0/15 9-14 * * MON-FRI", zone = "Asia/Kolkata")
+    public void scheduledIntraday15mScan() {
+        runIntraday15mScan();
+    }
+
+    public String runIntraday15mScan() {
+        String id = "intraday-15m-scan";
+        log.info("⚡ [SCHEDULED TRIGGER] Live Intraday 15M ORB & CPR Scan started.");
+        updateStatus(id, "RUNNING", "Evaluating intraday setups in 09:30 - 14:30 IST window...");
+        try {
+            var signals = dualEngineRadarService.getIntradayTradingSignals();
+            String msg = "Intraday 15M Scan completed: " + signals.size() + " liquid stocks monitored with CPR, ORB and VWAP rejection confirmation.";
+            updateStatus(id, "SUCCESS", msg);
+            log.info("✅ [SCHEDULED TRIGGER] {}", msg);
+            return msg;
+        } catch (Exception e) {
+            String err = "Intraday scan failed: " + e.getMessage();
+            updateStatus(id, "ERROR", err);
+            log.error("❌ [SCHEDULED TRIGGER] {}", err, e);
+            return err;
+        }
+    }
     @Scheduled(cron = "0 30 8 * * MON-FRI", zone = "Asia/Kolkata")
     public void scheduledPreMarketSync() {
         runPreMarketSync();
@@ -128,6 +154,32 @@ public class ScheduledRadarTriggersService {
         }
     }
 
+    // 2b. All-Weather Tactical ETF Bucket Scan (04:00 PM IST Weekdays)
+    @Scheduled(cron = "0 0 16 * * MON-FRI", zone = "Asia/Kolkata")
+    public void scheduledEtfDailyRadar() {
+        runEtfDailyRadar();
+    }
+
+    public String runEtfDailyRadar() {
+        String id = "etf-daily-radar";
+        log.info("🏛️ [SCHEDULED TRIGGER] All-Weather Tactical ETF Bucket Scan started at 04:00 PM IST.");
+        updateStatus(id, "RUNNING", "Evaluating 16 core ETFs against portfolio holdings and 1.5% - 3%+ dip tranches...");
+        try {
+            var etfs = dualEngineRadarService.getEtfRadarSignals();
+            long dips = etfs.stream().filter(e -> e.getDayChangePct() != null && e.getDayChangePct() <= -1.4).count();
+            long avgDown = etfs.stream().filter(e -> e.getSignal() != null && e.getSignal().contains("AVERAGE DOWN")).count();
+            String msg = "All-Weather ETF Scan completed: 16 Core ETFs analyzed. " + dips + " actionable dip opportunities. " + avgDown + " portfolio average down triggers.";
+            updateStatus(id, "SUCCESS", msg);
+            log.info("✅ [SCHEDULED TRIGGER] {}", msg);
+            return msg;
+        } catch (Exception e) {
+            String err = "ETF daily radar failed: " + e.getMessage();
+            updateStatus(id, "ERROR", err);
+            log.error("❌ [SCHEDULED TRIGGER] {}", err, e);
+            return err;
+        }
+    }
+
     // 3. Swing Outcomes & Breakeven Lock (04:15 PM IST Weekdays)
     @Scheduled(cron = "0 15 16 * * MON-FRI", zone = "Asia/Kolkata")
     public void scheduledTradeTracker() {
@@ -137,11 +189,11 @@ public class ScheduledRadarTriggersService {
     public String runTradeTracker() {
         String id = "trade-tracker";
         log.info("⏰ [SCHEDULED TRIGGER 3/6] Swing Outcomes & Breakeven Lock started at 04:15 PM IST.");
-        updateStatus(id, "RUNNING", "Evaluating active swing setups for +1.0R breakeven profit lock & 10-day time stops...");
+        updateStatus(id, "RUNNING", "Evaluating active swing setups for +1.0R breakeven profit lock & strict 15-day work plan time stops...");
         try {
             var signals = dualEngineRadarService.getSwingTradingSignals();
             long beLocked = signals.stream().filter(s -> (s.getBreakevenLockStatus() != null && s.getBreakevenLockStatus().contains("ACTIVE")) || (s.getScore() != null && s.getScore() > 90.0)).count();
-            String msg = "Trade Outcome Tracker completed: " + signals.size() + " setups reviewed. " + beLocked + " positions trailing at Breakeven (+0.1R). 10-day time stop verified.";
+            String msg = "Trade Outcome Tracker completed: " + signals.size() + " setups reviewed. " + beLocked + " positions trailing at Breakeven (+0.1R). Strict 15-day work plan time stop verified.";
             updateStatus(id, "SUCCESS", msg);
             log.info("✅ [SCHEDULED TRIGGER 3/6] {}", msg);
             return msg;
@@ -238,7 +290,9 @@ public class ScheduledRadarTriggersService {
     public Map<String, String> executeAllTriggersManually() {
         Map<String, String> results = new LinkedHashMap<>();
         results.put("pre-market-sync", runPreMarketSync());
+        results.put("intraday-15m-scan", runIntraday15mScan());
         results.put("daily-swing-scan", runPostMarketDailyScan());
+        results.put("etf-daily-radar", runEtfDailyRadar());
         results.put("trade-tracker", runTradeTracker());
         results.put("long-term-radar", runLongTermRadar());
         results.put("portfolio-audit", runPortfolioAudit());

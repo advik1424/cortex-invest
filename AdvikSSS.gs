@@ -61,11 +61,10 @@ const CFG = {
   INTRADAY_MIN_PRICE: 50,
   MIN_RR: 2.0,
   MIN_INTRADAY_RR: 1.4,
-  GEMINI_API_KEY: '', // Provided via environment variable or Script Properties
   TELEGRAM_BOT_TOKEN: '9215795705:AAEEdQeTwf3mx_qinbP_osnnTUheROotDJA',
   TELEGRAM_CHAT_ID: '142412',
   TELEGRAM_ALERTS_ENABLED: true,
-  INTRADAY_MIN_ALERT_SCORE: 75,
+  INTRADAY_MIN_ALERT_SCORE: 80,
   WHATSAPP_PHONE: '',
   WHATSAPP_APIKEY: '',
   ATR_STOP_MULTIPLE: 1.5,
@@ -79,7 +78,7 @@ const CFG = {
   MAX_ALLOCATION_PCT: 20.0,          // Max 20% capital in any single stock
   MAX_CONCURRENT_POSITIONS: 6,
   PORTFOLIO_RISK_CAP_PCT: 6.0,
-  TIME_STOP_DAYS: 10,
+  TIME_STOP_DAYS: 15,
   SHEETS: {
     PERFORMANCE_DASHBOARD: 'PERFORMANCE_DASHBOARD',
     INTRADAY_DASHBOARD: 'INTRADAY_DASHBOARD',
@@ -262,10 +261,10 @@ const HEADERS = {
     'P/E (TTM)', 'ROE (%)', 'Debt / Equity', 'PAT Growth YoY (%)', 'Promoter (%)', 'Inst Holding (%)', 'Fundamental Grade',
     'Action Recommendation', 'Tranche Action', 'Value Buy Range (₹)', 'Target (1-3Y ₹)', 'Investment & Fundamental Thesis'
   ],
-    ETF_DASHBOARD: [
-    'Symbol', 'ETF Name', 'Asset Category', 'CMP (₹)', '52W High (₹)', '52W Low (₹)',
+  ETF_DASHBOARD: [
+    'Rank', 'Symbol', 'ETF Name', 'Asset Category', 'CMP (₹)', 'Today Change (%)', '52W High (₹)', '52W Low (₹)',
     'Discount (%)', '50 SMA (₹)', '200 SMA (₹)', 'Dist 200 SMA (%)', 'RSI 14',
-    '1M Return (%)', 'Institutional Signal', 'Suggested Action Plan & Levels'
+    'Portfolio Status', 'Institutional Signal', 'Suggested Action Plan & Levels'
   ],
   LT_PORTFOLIO: [
     'Symbol', 'Company', 'Sector', 'Avg Buy Price (₹)', 'Qty', 'Invested (₹)', 'Weight (%)',
@@ -290,7 +289,7 @@ function onOpen() {
       .addItem('🛑 Stop Live Intraday Auto-Scanner', 'removeIntradayMarketTrigger'))
     .addSeparator()
     .addSubMenu(SpreadsheetApp.getUi().createMenu('📦 ALL-WEATHER ETF RADAR & BUCKET')
-      .addItem('📊 Scan & Audit ETF All-Weather Bucket (13 Asset Classes)', 'startEtfScan')
+      .addItem('📊 Scan & Audit ETF All-Weather Bucket (16 Core Asset Classes)', 'startEtfScan')
       .addItem('⏰ Start Daily ETF Auto-Radar (4:00 PM Post-Market)', 'installEtfTrigger')
       .addItem('🛑 Stop Daily ETF Auto-Radar', 'removeEtfTrigger'))
     .addSeparator()
@@ -309,12 +308,8 @@ function onOpen() {
       .addItem('🔄 Refresh Long-Term Radar', 'refreshLongTermDashboard'))
     .addSeparator()
     .addSubMenu(SpreadsheetApp.getUi().createMenu('📲 REAL-TIME ALERTS (Telegram / WhatsApp)')
-      .addItem('⚙️ Set Telegram Credentials (Permanent Auto-Save)', 'promptSetTelegramCredentials')
-      .addItem('🔑 Set Gemini AI API Key (Permanent Auto-Save)', 'promptSetGeminiKey')
+      .addItem('⚙️ Set Telegram Credentials (Bot Token & Chat ID)', 'promptSetTelegramCredentials')
       .addItem('⚡ 1-Click Fast Sync Credentials to Cloud', 'syncCredentialsToCloud')
-      .addItem('🧪 Test Gemini AI Connection & Model', 'testGeminiConnection')
-      .addItem('🤖 Activate Interactive Telegram AI Bot (Set Webhook)', 'promptSetTelegramWebhook')
-      .addItem('🔍 Check Telegram Webhook Status & Diagnostics', 'checkTelegramWebhookStatus')
       .addSeparator()
       .addItem('📲 Send Test Alert to Telegram', 'testTelegramAlert')
       .addItem('📲 Send Test Alert to WhatsApp', 'testWhatsAppAlert')
@@ -327,7 +322,7 @@ function onOpen() {
       .addSeparator()
       .addItem('📊 Run Weekly Sector Radar Scan', 'startWeeklyScan')
       .addItem('🔄 Refresh Swing Dashboard', 'refreshDashboard')
-      .addItem('📈 Track Swing Outcomes (10-Day Realized P&L)', 'updateTradeOutcomes')
+      .addItem('📈 Track Swing Outcomes (15-Day Realized P&L)', 'updateTradeOutcomes')
       .addItem('⏹️ Stop Active Scan', 'stopScan'))
     .addSeparator()
     .addSubMenu(SpreadsheetApp.getUi().createMenu('🌐 UNIVERSE & DYNAMIC FEEDS')
@@ -342,7 +337,7 @@ function onOpen() {
     .addSubMenu(SpreadsheetApp.getUi().createMenu('📊 BACKTEST & WIN-RATE AUDITOR')
       .addItem('🏆 Run Full Strategy Audit (Intraday + Swing Win Rates)', 'runFullPerformanceAudit')
       .addItem('⚡ Audit Live Intraday Trade Outcomes (EOD Win/Loss)', 'auditIntradayBacktest')
-      .addItem('📈 Audit Swing Trade Outcomes (10-Day Realized P&L)', 'auditSwingBacktest')
+      .addItem('📈 Audit Swing Trade Outcomes (15-Day Realized P&L)', 'auditSwingBacktest')
       .addItem('🧪 Run 90-Day Historical Strategy Simulation (100+ Trades)', 'runHistoricalStrategySimulation')
       .addItem('📊 View / Refresh Performance Dashboard', 'refreshPerformanceDashboard')
       .addItem('⚠️ Clear / Reset Backtest History', 'resetBacktestDataSafely'))
@@ -429,7 +424,7 @@ function setupIntradayDashboardLayout_() {
   sh.getRange('E2').setValue('Risk / Trade:').setFontWeight('bold');
   sh.getRange('F2').setValue('0.5% (Intraday)').setFontWeight('bold').setFontColor('#0D47A1');
   sh.getRange('G2').setValue('Execution Rules:').setFontWeight('bold');
-  sh.getRange('H2:W2').merge().setValue('Narrow CPR Breakouts | 15M ORB (Vol >= 1.5x) | Rising VWAP Floor | Anti-Bull-Trap Wick Filter | Zero entries after 02:45 PM | Square-off before 03:15 PM.')
+  sh.getRange('H2:W2').merge().setValue('Strict 09:30 - 14:30 IST Execution Window (15M Post-Open Wait) | 100% Institutional Confirmation | Vol >= 1.5x | Anti-Trap Wick Filter | Zero entries after 02:30 PM.')
     .setFontColor('#37474F').setFontStyle('italic');
 
   sh.getRange(4, 1, 1, HEADERS.INTRADAY_DASHBOARD.length).setValues([HEADERS.INTRADAY_DASHBOARD]);
@@ -471,17 +466,27 @@ function setupIntradayDashboardLayout_() {
  */
 function startIntradayScan(isManual = false) {
   try {
-    // 🛡️ STRICT MARKET HOURS GUARD:
-    // If triggered automatically outside market hours, exit immediately!
-    if (!isManual && !isMarketHours_()) {
-      log_('INFO', 'startIntradayScan', 'NSE Market is closed (09:15 - 15:30 IST Mon-Fri). Auto-scan safely skipped.');
-      return;
+    // 🛡️ STRICT MARKET HOURS & 09:30 - 14:30 TRADING WINDOW:
+    // First 15 minutes (09:15-09:30) is Opening Range formation (15M ORB). Zero entries!
+    // Trading window strictly closes at 14:30 (02:30 PM) to avoid end-of-day traps.
+    if (!isManual) {
+      const d = new Date();
+      const dayStr = Utilities.formatDate(d, CFG.TZ, 'E');
+      if (dayStr === 'Sat' || dayStr === 'Sun') {
+        log_('INFO', 'startIntradayScan', 'NSE Market is closed on weekends. Auto-scan skipped.');
+        return;
+      }
+      const nowTime = Number(Utilities.formatDate(d, CFG.TZ, 'HHmm'));
+      if (nowTime < 930 || nowTime > 1430) {
+        log_('INFO', 'startIntradayScan', 'Outside intraday trading window (09:30 - 14:30 IST). Auto-scan safely skipped.');
+        return;
+      }
     }
 
     if (isManual && !isMarketHours_()) {
-      notifyUser_('Market is currently closed (09:15 - 15:30 IST Mon-Fri). Displaying EOD reference radar. Telegram alerts are suppressed.', 'Market Closed');
+      notifyUser_('Market is currently closed (09:30 - 14:30 IST Mon-Fri). Displaying reference radar.', 'Market Closed');
     } else {
-      notifyUser_('Scanning liquid leaders for Institutional Intraday Setups (CPR + ORB + VWAP)...', 'Intraday Scan');
+      notifyUser_('Scanning liquid leaders for 100% Confirmed Institutional Intraday Setups (09:30 - 14:30 IST)...', 'Intraday Scan');
     }
     const universe = getUniverse_();
     
@@ -839,34 +844,40 @@ function startIntradayScan(isManual = false) {
             let signal = 'WATCH';
             if (side === 'BUY') {
               const isSectorAlpha = (dayChangePct >= 0.7) && (recentVolRatio >= 1.35);
-              if (isBullTrapWick || upperWickPct > 28.0 || closingRangePct < 65.0) {
+              if (isBullTrapWick || upperWickPct > 25.0 || closingRangePct < 70.0) {
                 signal = '🔴 AVOID (WICK TRAP)';
-                advisory = 'CONFIRMATION REJECTED: Upper wick rejection (' + upperWickPct + '%). Sellers absorbing breakout.';
+                advisory = 'CONFIRMATION REJECTED: Upper wick rejection (' + upperWickPct + '%). Sellers absorbing breakout (Bull Trap).';
               } else if (distFromVwapPct > 2.0) {
                 signal = '🟡 AVOID (EXTENDED)';
-                advisory = 'CONFIRMATION REJECTED: Overextended +' + distFromVwapPct + '% above VWAP.';
+                advisory = 'CONFIRMATION REJECTED: Overextended +' + distFromVwapPct + '% above VWAP (Risk of pullback).';
               } else if (niftyStatus.isBearish && !isSectorAlpha) {
                 signal = '⚪ AVOID (NIFTY HEADWIND)';
-                advisory = 'CONFIRMATION BLOCKED: Broad market falling (' + niftyStatus.label + ').';
-              } else if (score >= 76) {
+                advisory = 'CONFIRMATION BLOCKED: Broad market falling (' + niftyStatus.label + '). High false breakout risk.';
+              } else if (recentVolRatio < 1.40) {
+                signal = '⚪ AVOID (LOW VOLUME)';
+                advisory = 'CONFIRMATION REJECTED: Breakout volume (' + recentVolRatio + 'x) below 1.4x institutional threshold.';
+              } else if (score >= 80) {
                 signal = '🟢 STRONG BUY (INST.)';
-                advisory += ' [Confirmed High-Probability Long]';
+                advisory += ' [100% Institutional Confirmation: Vol ' + recentVolRatio + 'x | Clean Close]';
               } else {
                 signal = '🟢 BUY SETUP';
               }
             } else { // SHORT SIGNALS
-              if (isBearTrapWick || lowerWickPct > 28.0 || closingRangePct > 35.0) {
+              if (isBearTrapWick || lowerWickPct > 25.0 || closingRangePct > 30.0) {
                 signal = '🔴 AVOID (BEAR TRAP)';
-                advisory = 'CONFIRMATION REJECTED: Lower wick bounce (' + lowerWickPct + '%). Buyers absorbing breakdown.';
+                advisory = 'CONFIRMATION REJECTED: Lower wick bounce (' + lowerWickPct + '%). Buyers absorbing breakdown (Bear Trap).';
               } else if (distFromVwapPct < -2.0) {
                 signal = '🟡 AVOID (EXTENDED)';
-                advisory = 'CONFIRMATION REJECTED: Overextended -' + Math.abs(distFromVwapPct) + '% below VWAP.';
+                advisory = 'CONFIRMATION REJECTED: Overextended -' + Math.abs(distFromVwapPct) + '% below VWAP (Risk of snapback).';
               } else if (niftyStatus.isBullish) {
                 signal = '⚪ AVOID (NIFTY TAILWIND)';
                 advisory = 'CONFIRMATION BLOCKED: Broad market rallying (' + niftyStatus.label + '). Shorting prohibited.';
-              } else if (score >= 76) {
+              } else if (recentVolRatio < 1.40) {
+                signal = '⚪ AVOID (LOW VOLUME)';
+                advisory = 'CONFIRMATION REJECTED: Breakdown volume (' + recentVolRatio + 'x) below 1.4x institutional threshold.';
+              } else if (score >= 80) {
                 signal = '🔴 STRONG SELL (SHORT)';
-                advisory += ' [Confirmed High-Probability Short]';
+                advisory += ' [100% Institutional Confirmation: Vol ' + recentVolRatio + 'x | Clean Breakdown]';
               } else {
                 signal = '🔴 SELL SETUP';
               }
@@ -916,7 +927,8 @@ function startIntradayScan(isManual = false) {
 
     writeIntradayDashboard_(topIntraday);
     logIntradaySetupsToBacktest_(topIntraday);
-    dispatchIntradayAlerts_(topIntraday);
+    dispatchIntradayAlerts_(topIntraday, isManual);
+    try { auditIntradayBacktest(); } catch(e) {} // Auto-audits open intraday trades & sends CLOSED alerts with P&L
     monitorPortfolioSentinel_();
     notifyUser_('Intraday Radar updated! Displaying ' + topIntraday.length + ' institutional setups.', 'Intraday Complete');
   } catch(err) {
@@ -1044,7 +1056,8 @@ function isIntradayAlertAllowed_() {
   if (dayStr === 'Sat' || dayStr === 'Sun') return false;
   const timeStr = Utilities.formatDate(d, CFG.TZ, 'HHmm');
   const t = Number(timeStr);
-  return t >= 930 && t <= 1500;
+  // Strictly between 09:30 AM (after 15M ORB candle completes) and 02:30 PM (14:30) IST
+  return t >= 930 && t <= 1430;
 }
 
 function installIntradayMarketTrigger() {
@@ -1053,7 +1066,7 @@ function installIntradayMarketTrigger() {
     .timeBased()
     .everyMinutes(15)
     .create();
-  notifyUser_('Live Intraday Scanner active: Automatically rescanning every 15 minutes strictly during market hours (09:15 - 15:30 IST Mon-Fri).', 'Intraday Trigger Active');
+  notifyUser_('Live Intraday Scanner active: Automatically rescanning every 15 minutes strictly between 09:30 AM and 02:30 PM IST (Mon-Fri).', 'Intraday Trigger Active');
 }
 
 function removeIntradayMarketTrigger(showNotification = true) {
@@ -1072,11 +1085,15 @@ function removeIntradayMarketTrigger(showNotification = true) {
 
 /**
  * Scheduled trigger handler for 15-minute intraday scanner.
- * Silently exits if market is closed so system does not run or alert outside market hours.
+ * Silently exits if outside 09:30 - 14:30 IST window.
  */
 function scheduledIntradayScan() {
-  if (!isMarketHours_()) {
-    return; // Silent exit outside 09:15 - 15:30 IST
+  const d = new Date();
+  const dayStr = Utilities.formatDate(d, CFG.TZ, 'E');
+  if (dayStr === 'Sat' || dayStr === 'Sun') return;
+  const t = Number(Utilities.formatDate(d, CFG.TZ, 'HHmm'));
+  if (t < 930 || t > 1430) {
+    return; // Strictly between 09:30 AM and 02:30 PM IST
   }
   startIntradayScan(false);
 }
@@ -2108,7 +2125,7 @@ function setupDashboardLayout_() {
   sh.getRange('G2').setValue('Risk / Trade:').setFontWeight('bold');
   sh.getRange('H2').setValue('1.0%').setFontWeight('bold');
   sh.getRange('I2').setValue('Trade Rules:').setFontWeight('bold');
-  sh.getRange('J2:X2').merge().setValue('Price Capped ≤ ₹3,000 | Top 4 Themes (12 Stocks) + 8-10 Market Alpha & IPOs | Max 5-6 Open Positions (Risk <=6%) | BE @ +1R | 10-Day Stop')
+  sh.getRange('J2:X2').merge().setValue('Price Capped ≤ ₹3,000 | Top 4 Themes (12 Stocks) + 8-10 Market Alpha & IPOs | Max 5-6 Open Positions (Risk <=6%) | BE @ +1R | 15-Day Stop')
     .setFontColor('#5F6368').setFontStyle('italic');
 
   sh.getRange(4, 1, 1, HEADERS.DASHBOARD.length).setValues([HEADERS.DASHBOARD]);
@@ -2498,7 +2515,7 @@ function finalizeDailyScan_() {
         daysOpen = (new Date().getTime() - sDt.getTime()) / (1000 * 60 * 60 * 24);
       }
     } catch(e) {}
-    if (daysOpen > 14) return;
+    if (daysOpen > (CFG.TIME_STOP_DAYS || 15)) return;
     if (today && today.close < today.ema44 * 0.975) return;
 
     seenIncumbentSymbols.add(sym);
@@ -2554,154 +2571,61 @@ function finalizeDailyScan_() {
       .slice(0, CFG.TOP_SECTORS || 4).map(x => x.sector);
   }
 
+  // 🛡️ INSTITUTIONAL SWING PRESERVATION PROTOCOL (15-DAY HORIZON):
+  // Preserve ALL active incumbent trades that have neither hit Stop Loss nor Target
+  // and are within the 15-day trade horizon. Daily scan must NEVER discard previous levels!
   const finalCandidates = [];
   const chosenSymbols = new Set();
+
+  activeIncumbents.forEach(inc => {
+    finalCandidates.push(inc);
+    chosenSymbols.add(inc.symbol);
+  });
+
+  const maxTotalStocks = CFG.MAX_DASHBOARD_STOCKS || 22;
   const maxPerSec = CFG.TOP_STOCKS_PER_SECTOR || 3;
 
+  // Fill remaining capacity with top sector themes and fresh breakout setups
   topSectors.forEach(secName => {
-    const secIncumbents = activeIncumbents.filter(x => x.sector === secName && !chosenSymbols.has(x.symbol));
-    const secNewPool = qualified
+    if (finalCandidates.length >= maxTotalStocks) return;
+    const currentSecCount = finalCandidates.filter(x => x.sector === secName).length;
+    if (currentSecCount >= maxPerSec) return;
+
+    const secPool = qualified
       .filter(x => x.sector === secName && !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()))
       .sort((a, b) => Number(b.score) - Number(a.score));
 
-    const sectorSelected = [];
-
-    secIncumbents.forEach(inc => {
-      if (sectorSelected.length >= maxPerSec) return;
-      const incSym = String(inc.symbol || '').trim().toUpperCase();
-      if (chosenSymbols.has(incSym)) return;
-
-      const betterNewIndex = secNewPool.findIndex(cand => {
-        const cSym = String(cand.symbol || '').trim().toUpperCase();
-        return !chosenSymbols.has(cSym) && cSym !== incSym && Number(cand.score) >= inc.hurdleScore;
-      });
-
-      if (betterNewIndex >= 0) {
-        const superior = secNewPool.splice(betterNewIndex, 1)[0];
-        const supSym = String(superior.symbol || '').trim().toUpperCase();
-        superior.symbol = supSym;
-        superior.bucket = 'THEME LEADER (' + secName + ')';
-        superior.isIncumbent = false;
-        sectorSelected.push(superior);
-        chosenSymbols.add(supSym);
-      } else {
-        inc.symbol = incSym;
-        inc.bucket = 'THEME LEADER (' + secName + ')';
-        sectorSelected.push(inc);
-        chosenSymbols.add(incSym);
-      }
-    });
-
-    while (sectorSelected.length < maxPerSec && secNewPool.length > 0) {
-      const freshCand = secNewPool.shift();
+    while (secPool.length > 0 && finalCandidates.filter(x => x.sector === secName).length < maxPerSec && finalCandidates.length < maxTotalStocks) {
+      const freshCand = secPool.shift();
       const cSym = String(freshCand.symbol || '').trim().toUpperCase();
       if (cSym && !chosenSymbols.has(cSym)) {
         freshCand.symbol = cSym;
         freshCand.bucket = 'THEME LEADER (' + secName + ')';
         freshCand.isIncumbent = false;
-        sectorSelected.push(freshCand);
+        finalCandidates.push(freshCand);
         chosenSymbols.add(cSym);
       }
     }
-
-    sectorSelected.forEach(cand => {
-      const sym = String(cand.symbol || '').trim().toUpperCase();
-      if (sym) finalCandidates.push(cand);
-    });
   });
 
-  const marketIncumbents = activeIncumbents.filter(x => !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()));
-  const marketNewPool = qualified
+  // Next: Fill with top Market Alpha & IPO breakouts
+  const remainingPool = qualified
     .filter(x => !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()))
     .sort((a, b) => Number(b.score) - Number(a.score));
 
-  const maxMarketAlpha = CFG.MARKET_ALPHA_ADDONS || 8;
-  const marketSelected = [];
-  const addonSectorCounts = {};
-
-  marketIncumbents.forEach(inc => {
-    if (marketSelected.length >= maxMarketAlpha) return;
-    const incSym = String(inc.symbol || '').trim().toUpperCase();
-    if (chosenSymbols.has(incSym)) return;
-
-    const sec = inc.sector || 'Other';
-    addonSectorCounts[sec] = addonSectorCounts[sec] || 0;
-    if (addonSectorCounts[sec] >= 2) return;
-
-    const betterNewIndex = marketNewPool.findIndex(cand => {
-      const cSym = String(cand.symbol || '').trim().toUpperCase();
-      return !chosenSymbols.has(cSym) && cSym !== incSym &&
-        Number(cand.score) >= inc.hurdleScore &&
-        (!addonSectorCounts[cand.sector || 'Other'] || addonSectorCounts[cand.sector || 'Other'] < 2);
-    });
-
-    if (betterNewIndex >= 0) {
-      const superior = marketNewPool.splice(betterNewIndex, 1)[0];
-      const supSym = String(superior.symbol || '').trim().toUpperCase();
-      superior.symbol = supSym;
-      const supSec = superior.sector || 'Other';
-      addonSectorCounts[supSec] = (addonSectorCounts[supSec] || 0) + 1;
-      if (superior.setupType === 'IPO BASE BREAKOUT') superior.bucket = 'IPO ALPHA';
-      else if (superior.volumeRatio >= 1.5) superior.bucket = 'VOLUME BUZZER';
-      else if (superior.setupType === '52W BREAKOUT' || superior.setupType === 'MULTI-YEAR BREAKOUT') superior.bucket = '52W BREAKOUT';
-      else if (Number(superior.avgTurnover) >= 250000000) superior.bucket = 'MOST ACTIVE';
-      else superior.bucket = 'MARKET ALPHA';
-      superior.isIncumbent = false;
-      marketSelected.push(superior);
-      chosenSymbols.add(supSym);
-    } else {
-      inc.symbol = incSym;
-      addonSectorCounts[sec]++;
-      marketSelected.push(inc);
-      chosenSymbols.add(incSym);
-    }
-  });
-
-  for (let i = 0; i < marketNewPool.length; i++) {
-    if (marketSelected.length >= maxMarketAlpha) break;
-    const item = marketNewPool[i];
+  for (let i = 0; i < remainingPool.length && finalCandidates.length < maxTotalStocks; i++) {
+    const item = remainingPool[i];
     const sym = String(item.symbol || '').trim().toUpperCase();
     if (!sym || chosenSymbols.has(sym)) continue;
-    const sec = item.sector || 'Other';
-    addonSectorCounts[sec] = addonSectorCounts[sec] || 0;
-    if (addonSectorCounts[sec] < 2) {
-      item.symbol = sym;
-      if (item.setupType === 'IPO BASE BREAKOUT') item.bucket = 'IPO ALPHA';
-      else if (item.volumeRatio >= 1.5) item.bucket = 'VOLUME BUZZER';
-      else if (item.setupType === '52W BREAKOUT' || item.setupType === 'MULTI-YEAR BREAKOUT') item.bucket = '52W BREAKOUT';
-      else if (Number(item.avgTurnover) >= 250000000) item.bucket = 'MOST ACTIVE';
-      else item.bucket = 'MARKET ALPHA';
-      item.isIncumbent = false;
-      marketSelected.push(item);
-      chosenSymbols.add(sym);
-      addonSectorCounts[sec]++;
-    }
-  }
-
-  marketSelected.forEach(cand => {
-    const sym = String(cand.symbol || '').trim().toUpperCase();
-    if (sym) finalCandidates.push(cand);
-  });
-
-  if (finalCandidates.length < (CFG.MAX_DASHBOARD_STOCKS || 22)) {
-    const remainingPool = qualified
-      .filter(x => !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()))
-      .sort((a, b) => Number(b.score) - Number(a.score));
-
-    for (let i = 0; i < remainingPool.length && finalCandidates.length < (CFG.MAX_DASHBOARD_STOCKS || 22); i++) {
-      const item = remainingPool[i];
-      const sym = String(item.symbol || '').trim().toUpperCase();
-      if (!sym || chosenSymbols.has(sym)) continue;
-      item.symbol = sym;
-      if (item.setupType === 'IPO BASE BREAKOUT') item.bucket = 'IPO ALPHA';
-      else if (item.volumeRatio >= 1.5) item.bucket = 'VOLUME BUZZER';
-      else if (item.setupType === '52W BREAKOUT' || item.setupType === 'MULTI-YEAR BREAKOUT') item.bucket = '52W BREAKOUT';
-      else if (Number(item.avgTurnover) >= 250000000) item.bucket = 'MOST ACTIVE';
-      else item.bucket = 'MARKET ALPHA';
-      item.isIncumbent = false;
-      finalCandidates.push(item);
-      chosenSymbols.add(sym);
-    }
+    item.symbol = sym;
+    if (item.setupType === 'IPO BASE BREAKOUT') item.bucket = 'IPO ALPHA';
+    else if (item.volumeRatio >= 1.5) item.bucket = 'VOLUME BUZZER';
+    else if (item.setupType === '52W BREAKOUT' || item.setupType === 'MULTI-YEAR BREAKOUT') item.bucket = '52W BREAKOUT';
+    else if (Number(item.avgTurnover) >= 250000000) item.bucket = 'MOST ACTIVE';
+    else item.bucket = 'MARKET ALPHA';
+    item.isIncumbent = false;
+    finalCandidates.push(item);
+    chosenSymbols.add(sym);
   }
 
   const uniqueCandidates = [];
@@ -2835,6 +2759,28 @@ function finalizeDailyScan_() {
 
     logSwingSetupsToBacktest_(newTrades, benchInfo.regime);
     dispatchSwingNamesAlert_(newTrades, rows);
+    // 📲 Broadcast detailed SWING TRADE ACTIVE alerts to Telegram for every new setup!
+    newTrades.forEach(tr => {
+      try {
+        dispatchSwingTradeActiveAlert_({
+          symbol: tr[2],
+          company: tr[3],
+          sector: tr[4],
+          setupType: tr[6],
+          signal: tr[7],
+          score: tr[8],
+          entry: tr[9],
+          maxBuyPrice: tr[10],
+          sl: tr[11],
+          target: tr[12],
+          tradeQty: tr[13],
+          investedCap: tr[14],
+          tradeRiskAmt: tr[15],
+          rr: tr[16],
+          thesis: tr[23]
+        });
+      } catch(e) {}
+    });
   }
 
   writeDashboard_(rows, topSectors, benchInfo);
@@ -3035,13 +2981,13 @@ function updateTradeOutcomes() {
           closedTargets++;
           break;
         }
-        if (b + 1 >= (CFG.TIME_STOP_DAYS || 10)) {
-          tradeStatus = 'CLOSED (TIME EXIT 10D)';
+        if (b + 1 >= (CFG.TIME_STOP_DAYS || 15)) {
+          tradeStatus = 'CLOSED (TIME EXIT 15D)';
           exitPrice = bar.c;
           outcomeDate = bar.dateStr;
           realizedR = round_((bar.c - entry) / initialRisk, 2);
           holdingDays = b + 1;
-          notes = '10-Day Time Exit at market ₹' + round_(bar.c, 2);
+          notes = '15-Day Time Exit at market ₹' + round_(bar.c, 2);
           closedTimeExits++;
           break;
         }
@@ -3056,6 +3002,7 @@ function updateTradeOutcomes() {
         tradeStatus = isBreakevenActive ? 'OPEN (SL @ BREAKEVEN)' : 'OPEN';
       }
 
+      const wasOpen = String(rows[idx][15] || '').indexOf('OPEN') >= 0 || String(rows[idx][15] || '') === 'PENDING';
       r[15] = tradeStatus;
       r[16] = outcomeDate;
       r[17] = round_(exitPrice, 2);
@@ -3063,6 +3010,29 @@ function updateTradeOutcomes() {
       r[19] = holdingDays;
       r[20] = notes;
       updatedCount++;
+
+      // 📲 One-Way Telegram Alert: Swing Trade Closed with exact Realized P&L
+      if (tradeStatus.indexOf('CLOSED') >= 0 && wasOpen) {
+        try {
+          const qty = Number(r[13]) || 1;
+          const realizedPnl = Math.round(qty * (exitPrice - entry));
+          dispatchSwingClosedAlert_({
+            symbol: symbol,
+            company: r[3] || symbol,
+            sector: r[4] || 'NSE',
+            entry: entry,
+            exitPrice: exitPrice,
+            outcomeType: tradeStatus,
+            realizedR: realizedR,
+            realizedPnl: realizedPnl,
+            qty: qty,
+            holdingDays: holdingDays,
+            outcomeDate: outcomeDate
+          });
+        } catch(tgErr) {
+          log_('WARN', 'updateTradeOutcomes', 'Closed alert error: ' + tgErr.message);
+        }
+      }
     } catch(e) {}
   });
 
@@ -3689,6 +3659,17 @@ function groupBy_(arr, fn) {
   }, {});
 }
 
+function sma_(a, n) {
+  if (!a || !a.length) return 0;
+  const count = Math.min(a.length, n);
+  if (count <= 0) return 0;
+  let sum = 0;
+  for (let i = a.length - count; i < a.length; i++) {
+    sum += Number(a[i]) || 0;
+  }
+  return sum / count;
+}
+
 function ema_(a, n) {
   if (!a || a.length < n || n <= 0) return 0;
   const k = 2 / (n + 1);
@@ -3786,7 +3767,7 @@ function seedSettings_() {
     ['INTRADAY_RISK_PCT', 0.5, 'Risk per trade for intraday trades (default 0.5% = ₹2,500)'],
     ['MAX_ALLOCATION_PCT', 20.0, 'Maximum capital allocated to any single trade (default 20%)'],
     ['MAX_CONCURRENT_POSITIONS', 6, 'Recommended maximum active swing positions'],
-    ['TIME_STOP_DAYS', 10, 'Max holding trading days before momentum time stop exit'],
+    ['TIME_STOP_DAYS', 15, 'Max holding trading days before momentum time stop exit'],
     ['PORTFOLIO_RISK_CAP_PCT', 6.0, 'Maximum total open portfolio risk % across all positions'],
     ['TOP_SECTORS', 4, 'Number of leading themes/sub-sectors selected in weekly scan'],
     ['TOP_STOCKS_PER_SECTOR', 3, 'Number of swing stocks picked per leading theme (4 × 3 = 12 stocks)'],
@@ -3807,7 +3788,6 @@ function seedSettings_() {
     ['EMA_SLOW', 44, 'Slow Exponential Moving Average period'],
     ['BENCHMARK', '^NSEI', 'Nifty 50 benchmark Yahoo symbol'],
     ['TELEGRAM_BOT_TOKEN', '', 'Telegram Bot API Token (from @BotFather)'],
-    ['GEMINI_API_KEY', '', 'Google Gemini API Key for Interactive Telegram Bot answers'],
     ['TELEGRAM_CHAT_ID', '', 'Your Telegram numeric Chat ID (from @userinfobot)'],
     ['TELEGRAM_ALERTS_ENABLED', 'TRUE', 'Enable/Disable instant Telegram alerts (TRUE/FALSE)'],
     ['INTRADAY_MIN_ALERT_SCORE', 75, 'Minimum setup score (75-100) required to trigger instant push alert'],
@@ -4085,8 +4065,14 @@ function scheduledPreMarketSync() {
 
 function scheduledPostMarketDailyScan() {
   if (!isWeekday_()) return;
-  log_('INFO', 'scheduledPostMarketDailyScan', 'Daily Swing Scan started.');
-  try { startDailyScan(); } catch(e) { log_('ERROR', 'scheduledPostMarketDailyScan', e.message); }
+  log_('INFO', 'scheduledPostMarketDailyScan', 'Daily Swing Scan & Outcome Tracking started.');
+  try {
+    updateTradeOutcomes();
+    auditSwingBacktest();
+    startDailyScan();
+  } catch(e) {
+    log_('ERROR', 'scheduledPostMarketDailyScan', e.message);
+  }
 }
 
 function scheduledTradeTracker() {
@@ -4468,6 +4454,27 @@ function auditIntradayBacktest() {
         r[21] = result;
         r[22] = 'Audited at ' + exitTime + ' | Outcome: ' + outcomeType + ' (' + (realizedR >= 0 ? '+' : '') + realizedR + 'R)';
         updatedCount++;
+
+        // 📲 One-Way Telegram Alert: Intraday Trade Closed with exact Realized P&L
+        try {
+          dispatchIntradayClosedAlert_({
+            symbol: symbol,
+            company: r[4] || symbol,
+            sector: r[5] || 'NSE',
+            setupType: r[6] || 'Intraday',
+            signal: r[7] || 'BUY',
+            entry: entry,
+            exitPrice: exitPrice,
+            outcomeType: outcomeType,
+            realizedR: realizedR,
+            realizedPnl: realizedPnl,
+            qty: qty,
+            exitTime: exitTime,
+            result: result
+          });
+        } catch(tgErr) {
+          log_('WARN', 'auditIntradayBacktest', 'Closed alert error: ' + tgErr.message);
+        }
       }
     } catch(err) {}
   });
@@ -4481,7 +4488,7 @@ function auditIntradayBacktest() {
 }
 
 /**
- * Audits all open Swing trades against daily candle trajectories over 10 trading days.
+ * Audits all open Swing trades against daily candle trajectories over 15 trading days.
  */
 function auditSwingBacktest() {
   const sh = sheet_('SWING_BACKTEST');
@@ -4593,8 +4600,8 @@ function auditSwingBacktest() {
           break;
         }
 
-        if (b + 1 >= (CFG.TIME_STOP_DAYS || 10)) {
-          outcomeType = 'TIME EXIT (10D)';
+        if (b + 1 >= (CFG.TIME_STOP_DAYS || 15)) {
+          outcomeType = 'TIME EXIT (15D)';
           exitPrice = bar.c;
           outcomeDate = bar.dateStr;
           realizedR = round_((bar.c - entry) / initialRisk, 2);
@@ -4616,6 +4623,25 @@ function auditSwingBacktest() {
         r[22] = result;
         r[23] = outcomeType + ' on ' + outcomeDate + ' (' + (realizedR >= 0 ? '+' : '') + realizedR + 'R)';
         updatedCount++;
+
+        // 📲 One-Way Telegram Alert: Swing Trade Closed with exact Realized P&L
+        try {
+          dispatchSwingClosedAlert_({
+            symbol: symbol,
+            company: r[4] || symbol,
+            sector: r[5] || 'NSE',
+            entry: entry,
+            exitPrice: exitPrice,
+            outcomeType: outcomeType,
+            realizedR: realizedR,
+            realizedPnl: realizedPnl,
+            qty: qty,
+            holdingDays: holdingDays,
+            outcomeDate: outcomeDate
+          });
+        } catch(tgErr) {
+          log_('WARN', 'auditSwingBacktest', 'Closed alert error: ' + tgErr.message);
+        }
       }
     } catch(err) {}
   });
@@ -4986,7 +5012,6 @@ function getTelegramToken_() {
   let token = sp.getProperty('TELEGRAM_BOT_TOKEN');
   if (token && token.trim()) return token.trim();
   
-  // Webhook Speed Firewall: NEVER open spreadsheet during webhook doPost
   if (SpreadsheetApp.getActive()) {
     try {
       token = String(getSetting_('TELEGRAM_BOT_TOKEN', '')).trim();
@@ -5008,7 +5033,6 @@ function getTelegramChatId_() {
   let chatId = sp.getProperty('TELEGRAM_CHAT_ID');
   if (chatId && chatId.trim()) return chatId.trim();
   
-  // Webhook Speed Firewall: NEVER open spreadsheet during webhook doPost
   if (SpreadsheetApp.getActive()) {
     try {
       chatId = String(getSetting_('TELEGRAM_CHAT_ID', '')).trim();
@@ -5039,8 +5063,12 @@ function promptSetTelegramCredentials() {
   const newToken = tokenResp.getResponseText().trim() || currentToken;
 
   const chatResp = ui.prompt(
-    'Step 2 of 2: Telegram Numeric Chat ID',
-    'Enter your Telegram Numeric Chat ID from @userinfobot:\n(Current: ' + (currentChatId || 'None') + ')',
+    'Step 2 of 2: Telegram Chat ID / Channel ID',
+    'Enter your Telegram Chat ID or Channel ID:\n' +
+    '• For Personal Chat: Numeric ID from @userinfobot (e.g. 987654321)\n' +
+    '• For Telegram Channel: Channel ID starting with -100 (e.g. -1001234567890)\n' +
+    '  ⚠️ NOTE: For Channels, your bot MUST be added as an Administrator with "Post Messages" permission!\n' +
+    '(Current: ' + (currentChatId || 'None') + ')',
     ui.ButtonSet.OK_CANCEL
   );
   if (chatResp.getSelectedButton() !== ui.Button.OK) return;
@@ -5082,9 +5110,6 @@ function ensureAlertSettingsExist_() {
 
   if (existingKeys.indexOf('TELEGRAM_BOT_TOKEN') === -1) {
     newRows.push(['TELEGRAM_BOT_TOKEN', savedToken, 'Telegram Bot API Token (from @BotFather)']);
-  }
-  if (existingKeys.indexOf('GEMINI_API_KEY') === -1) {
-    newRows.push(['GEMINI_API_KEY', getGeminiApiKey_(), 'Google Gemini API Key for Interactive Telegram answers']);
   }
   if (existingKeys.indexOf('TELEGRAM_CHAT_ID') === -1) {
     newRows.push(['TELEGRAM_CHAT_ID', savedChatId, 'Your Telegram numeric Chat ID (from @userinfobot)']);
@@ -5197,43 +5222,45 @@ function sendWhatsAppAlert_(textMessage) {
 /**
  * Real-time Intraday Institutional Setup Alert Dispatcher
  */
-function dispatchIntradayAlerts_(topSetups) {
+function dispatchIntradayAlerts_(topSetups, isManual = false) {
   if (!topSetups || !topSetups.length) return;
 
   // 🛡️ STRICT INTRADAY MARKET HOURS FILTER:
-  // Intraday trades must ONLY be broadcast during live market hours (09:30 AM to 15:00 PM IST Mon-Fri).
-  // Under NO circumstances should any intraday alert be dispatched after 3:00 PM, post-market, or on weekends!
-  if (!isIntradayAlertAllowed_()) {
-    log_('INFO', 'dispatchIntradayAlerts_', 'Market is closed or past intraday cut-off (09:30 - 15:00 IST). Intraday Telegram alerts suppressed.');
+  // Automated background scans only dispatch during live market hours (09:30 AM to 14:30 PM IST Mon-Fri).
+  // If run manually by the user (isManual = true), allow sending so the user can test & verify live alerts.
+  if (!isManual && !isIntradayAlertAllowed_()) {
+    log_('INFO', 'dispatchIntradayAlerts_', 'Market is closed or past intraday cut-off (09:30 - 14:30 IST). Scheduled Telegram alerts suppressed.');
     return;
   }
 
-  const minScore = Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', CFG.INTRADAY_MIN_ALERT_SCORE || 75));
+  const minScore = Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', CFG.INTRADAY_MIN_ALERT_SCORE || 80));
   const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyyMMdd');
   const sp = PropertiesService.getScriptProperties();
 
   let sentCount = 0;
   for (let i = 0; i < topSetups.length; i++) {
     const s = topSetups[i];
-    // ZERO FALSE BREAKOUTS & STRICT INSTITUTIONAL CONFIRMATION GATE:
+    // ZERO FALSE BREAKOUTS & 100% INSTITUTIONAL CONFIRMATION GATE:
     // Only dispatch to Telegram if:
     // 1. Score is 80+ (High Conviction)
-    // 2. Signal is explicitly "🟢 STRONG BUY (INST.)"
-    // 3. No WICK TRAP, No EXTENDED, No NIFTY HEADWIND
-    const isStrictConfirmed = (s.score >= minScore) &&
-      (String(s.signal).indexOf('BUY') !== -1) &&
-      (String(s.signal).indexOf('AVOID') === -1) &&
-      (String(s.advisory).indexOf('REJECTED') === -1) &&
-      (String(s.advisory).indexOf('BLOCKED') === -1);
+    // 2. Signal is explicitly "🟢 STRONG BUY (INST.)" or "🔴 STRONG SELL (SHORT)"
+    // 3. No WICK TRAP, No BEAR TRAP, No EXTENDED, No NIFTY HEADWIND, No LOW VOLUME
+    const isStrongBuy = String(s.signal).indexOf('STRONG BUY') !== -1;
+    const isStrongSell = String(s.signal).indexOf('STRONG SELL') !== -1;
+    const isAvoid = String(s.signal).indexOf('AVOID') !== -1 ||
+      String(s.advisory).indexOf('REJECTED') !== -1 ||
+      String(s.advisory).indexOf('BLOCKED') !== -1 ||
+      String(s.advisory).indexOf('TRAP') !== -1;
+    const isStrictConfirmed = (s.score >= minScore) && (isStrongBuy || isStrongSell) && !isAvoid;
 
     if (isStrictConfirmed) {
       const alertKey = 'ALERT_' + todayStr + '_' + s.symbol;
       const alreadySent = sp.getProperty(alertKey);
 
       if (!alreadySent) {
-        const isShort = String(s.signal).indexOf('SELL') !== -1;
+        const isShort = isSell;
         const riskAmt = isShort ? round_(s.stopLoss - s.cmp, 2) : round_(s.cmp - s.stopLoss, 2);
-        const headerTitle = isShort ? '🔴 <b>INTRADAY INSTITUTIONAL SELL (SHORT)</b> 🔴' : '⚡ <b>INTRADAY INSTITUTIONAL BUY ALERT</b> ⚡';
+        const headerTitle = isShort ? '🔴 <b>INTRADAY TRADE ACTIVE (SELL / SHORT)</b> 🔴' : '⚡ <b>INTRADAY TRADE ACTIVE (BUY)</b> ⚡';
         const actionLabel = isShort ? '🚨 <b>ACTION: SELL (SHORT MIS) FIRST</b>' : '🟢 <b>ACTION: BUY (LONG MIS)</b>';
 
         const msg = 
@@ -5251,11 +5278,11 @@ function dispatchIntradayAlerts_(topSetups) {
           '🛡️ <b>Risk Budget:</b> ₹' + Number(s.maxRisk).toLocaleString('en-IN') + '\n' +
           '📈 <b>VWAP:</b> ₹' + round_(s.vwap, 2) + ' | <b>CPR:</b> ' + s.cprStatus + '\n' +
           '💡 <b>Advisory:</b> ' + s.advisory + '\n' +
-          '⏰ <b>Time:</b> ' + (s.time || Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm')) + ' IST\n' +
+          '⏰ <b>Signal Time:</b> ' + (s.time || Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm')) + ' IST\n' +
           '━━━━━━━━━━━━━━━━━━━━━━━━━';
 
         const tgOk = sendTelegramAlert_(msg);
-        sendWhatsAppAlert_('⚡ INTRADAY BUY: #' + s.symbol + ' @ ₹' + round_(s.cmp, 2) + ' | SL: ₹' + round_(s.stopLoss, 2) + ' | T1: ₹' + round_(s.target1, 2) + ' | ' + s.setupType);
+        sendWhatsAppAlert_('⚡ INTRADAY ' + (isShort ? 'SHORT' : 'BUY') + ': #' + s.symbol + ' @ ₹' + round_(s.cmp, 2) + ' | SL: ₹' + round_(s.stopLoss, 2) + ' | T1: ₹' + round_(s.target1, 2) + ' | ' + s.setupType);
         
         if (tgOk) {
           sp.setProperty(alertKey, 'SENT');
@@ -5301,18 +5328,29 @@ function dispatchLongTermNamesAlert_(topCurated) {
   const alertKey = 'LT_ALERT_' + todayStr;
   if (sp.getProperty(alertKey)) return;
 
-  const stockList = topCurated.map((r, i) => 
-    (i + 1) + '. #' + r.symbol + ' (' + r.sector + ' | Score: ' + r.score + '/100)\n' +
-    '   💵 CMP: ₹' + round_(r.cmp, 1) + ' | Discount: -' + round_(r.discountPct, 1) + '% from 52W High\n' +
-    '   📊 ROE: ' + (r.fund ? r.fund.roe : 15) + '% | D/E: ' + (r.fund ? r.fund.debtToEquity : 0.2) + ' | F-Score: ' + (r.piotroski || 7) + '/9'
-  ).join('\n\n');
+  const portMap = getPortfolioHoldingsMap_();
+
+  const stockList = topCurated.map((r, i) => {
+    let portText = '';
+    if (portMap[r.symbol]) {
+      const held = portMap[r.symbol];
+      portText = '\n   💼 <b>In Your Portfolio:</b> Avg ₹' + held.avgPrice + ' (' + held.qty + ' shares) ➔ <b>Prime Window to Average Down!</b>';
+    } else {
+      portText = '\n   ✨ <b>Portfolio Match:</b> Fresh Tranche 1 Value Buy Zone';
+    }
+
+    return (i + 1) + '. #' + r.symbol + ' (' + r.sector + ' | Score: ' + r.score + '/100)\n' +
+      '   💵 CMP: ₹' + round_(r.cmp, 1) + ' | Discount: -' + round_(r.discountPct, 1) + '% from 52W High\n' +
+      '   📊 ROE: ' + (r.fund ? r.fund.roe : 15) + '% | D/E: ' + (r.fund ? r.fund.debtToEquity : 0.2) + ' | F-Score: ' + (r.piotroski || 7) + '/9' +
+      portText;
+  }).join('\n\n');
 
   const msg = 
-    '💎 <b>LONG-TERM VALUE RADAR (WEEKLY AUDIT)</b> 💎\n' +
+    '💎 <b>LONG-TERM VALUE RADAR (TOP WEALTH CHAMPIONS)</b> 💎\n' +
     '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '🏆 <b>Top Curated Wealth Champions:</b>\n\n' + stockList + '\n\n' +
-    '🛡️ <i>Institutional Selection: High ROE, Debt/Equity < 1.0, Sustainable Economic Moat.</i>\n' +
-    '💡 <i>Detailed Tranche Deployment (Tranche 1, 2, 3) & Valuation updated in LT_DASHBOARD.</i>\n' +
+    '🏆 <b>Institutional Long-Term Setups:</b>\n\n' + stockList + '\n\n' +
+    '🛡️ <i>Selection: High ROE (>15%), D/E < 1.0, 200 SMA Support Floor, Solid Moat.</i>\n' +
+    '💡 <i>Detailed Tranches & Valuation updated in LT_DASHBOARD.</i>\n' +
     '⏰ <b>Time:</b> ' + Utilities.formatDate(new Date(), CFG.TZ, 'dd-MMM HH:mm') + ' IST\n' +
     '━━━━━━━━━━━━━━━━━━━━━━━━━';
 
@@ -5483,11 +5521,13 @@ function testTelegramAlert() {
 
   const testMsg = 
     '🚀 <b>ADVIKSSS TELEGRAM ENGINE CONNECTED!</b> 🚀\n\n' +
-    '✅ <b>Permanent Auto-Save Active:</b> Token & Chat ID locked in cloud memory.\n\n' +
-    '🎯 <b>Live Alert Channels Active:</b>\n' +
-    '1. ⚡ <b>Intraday Radar:</b> ORB, Narrow CPR & VWAP Reversals with Entry, SL, T1, T2 & Qty.\n' +
-    '2. 🛡️ <b>Portfolio Sentinel:</b> Real-time alerts on sudden -3% drops, surges, and quarterly earnings for your holdings.\n' +
-    '3. 📈 <b>Swing Selections:</b> Automatic notifications when new swing stocks are chosen.\n\n' +
+    '✅ <b>Permanent Auto-Save Active:</b> Bot Token & Chat ID locked in cloud memory.\n\n' +
+    '🎯 <b>Active Real-Time Broadcast Channels:</b>\n' +
+    '1. ⚡ <b>Intraday Radar:</b> Active (Entry, SL, T1, T2) & Closed Realized P&L alerts.\n' +
+    '2. 📈 <b>Swing Selections:</b> 10-15 Day Horizon active setups & closed P&L notifications.\n' +
+    '3. 📦 <b>All-Weather ETF Radar:</b> 1.5% - 3%+ dips & portfolio averaging on 16 core ETFs.\n' +
+    '4. 💎 <b>Long-Term Value:</b> Quality champions matching portfolio holdings for averaging.\n' +
+    '5. 🛡️ <b>Portfolio Sentinel:</b> Real-time protection on sudden -3% drops or quarterly earnings.\n\n' +
     '⏰ <b>System Time:</b> ' + Utilities.formatDate(new Date(), CFG.TZ, 'dd-MMM-yyyy HH:mm:ss') + ' IST';
 
   const ok = sendTelegramAlert_(testMsg);
@@ -5533,49 +5573,80 @@ function testWhatsAppAlert() {
 
 function showTelegramSetupGuide() {
   const guideText = 
-    '📲 HOW TO SET UP FREE TELEGRAM ALERTS IN 1 MINUTE:\n\n' +
-    '1️⃣ Open the Telegram app on your phone or desktop.\n' +
-    '2️⃣ Search for @BotFather (verified bot with blue tick).\n' +
-    '3️⃣ Send the message: /newbot\n' +
-    '4️⃣ Give your bot a name (e.g. Advik Radar) and username (e.g. AdvikTradingBot).\n' +
-    '5️⃣ BotFather will give you an HTTP API TOKEN (e.g. 123456789:ABCdef...). Copy it!\n\n' +
-    '6️⃣ Search for @userinfobot on Telegram and click Start. It will instantly reply with your numeric "Id" (e.g. 987654321). Copy it!\n\n' +
-    '7️⃣ In your Google Sheet menu, click:\n' +
-    '   ⚡ AdvikSSS -> 📲 REAL-TIME ALERTS -> ⚙️ Set Telegram Credentials (Permanent Auto-Save)\n' +
-    '   Paste your Token and Chat ID.\n\n' +
-    '8️⃣ Done! It is permanently locked into cloud memory. Even if you update code or sheets, it will never be erased!';
+    '📲 HOW TO SET UP TELEGRAM ALERTS (PERSONAL CHAT OR CHANNEL):\n\n' +
+    '1️⃣ Open the Telegram app and search for @BotFather.\n' +
+    '2️⃣ Send /newbot and follow prompts to get your BOT TOKEN (e.g. 123456789:ABCdef...). Copy it!\n\n' +
+    '📌 FOR PERSONAL CHAT ALERTS:\n' +
+    '3️⃣ Search for @userinfobot on Telegram and click Start. Copy your numeric "Id" (e.g. 987654321).\n' +
+    '4️⃣ Open your newly created bot chat and click "Start" (so bot is allowed to message you).\n\n' +
+    '📌 FOR TELEGRAM CHANNEL ALERTS:\n' +
+    '3️⃣ Create or open your Telegram Channel.\n' +
+    '4️⃣ Add your bot as an ADMINISTRATOR in channel settings with "Post Messages" permission.\n' +
+    '5️⃣ Forward any post from your channel to @userinfobot or @JsonDumpBot to get your Channel ID (starts with -100, e.g. -1001234567890).\n\n' +
+    '6️⃣ In your Google Sheet menu, click:\n' +
+    '   ⚡ AdvikSSS -> 📲 REAL-TIME ALERTS -> ⚙️ Set Telegram Credentials\n' +
+    '   Paste your Token and Chat/Channel ID, then click 📲 Send Test Alert to Telegram!';
 
   SpreadsheetApp.getUi().alert('Telegram Setup Instructions', guideText, SpreadsheetApp.getUi().ButtonSet.OK);
 }
 
-
-// ============================================================================
-// 🤖 INTERACTIVE TELEGRAM AI ASSISTANT (GEMINI + SHEET TERMINAL INTEGRATION)
-// ============================================================================
-
 /**
- * Telegram Webhook Handler: Receives incoming user messages from Telegram.
+ * Helper: Extracts user's active holdings from LT_PORTFOLIO sheet.
+ * Used to cross-match Long-Term Radar and ETF Dips for averaging opportunities.
  */
-
-// ============================================================================
+function getPortfolioHoldingsMap_() {
+  const map = {};
+  try {
+    const sh = sheet_('LT_PORTFOLIO');
+    if (!sh || sh.getLastRow() < 5) return map;
+    const numRows = sh.getLastRow() - 4;
+    const rows = sh.getRange(5, 1, numRows, 6).getValues();
+    rows.forEach(r => {
+      let sym = String(r[0] || '').trim().toUpperCase();
+      if (TICKER_MAP[sym]) sym = TICKER_MAP[sym];
+      const avgPrice = Number(r[3]);
+      const qty = Number(r[4]);
+      if (sym && qty > 0) {
+        map[sym] = {
+          symbol: sym,
+          avgPrice: avgPrice,
+          qty: qty,
+          invested: Number(r[5]) || (avgPrice * qty)
+        };
+      }
+    });
+  } catch(e) {}
+  return map;
+}
 
 // ============================================================================
 // 📦 MODULE 8: ALL-WEATHER ETF RADAR & ACCUMULATION BUCKET
 // ============================================================================
 
+/**
+ * FIXED 16 CORE ALL-WEATHER ETF BUCKET:
+ * Covers US Mega-Tech & Innovation, Gold Hedge, Smallcap 250, Midcap 150, Next 50,
+ * Motilal Defence, Metals Supercycle, PSU Banking, Private Banking, IT, Auto, Pharma,
+ * Domestic Consumption, CPSE Sovereign Dividends, and Capex Infrastructure.
+ * Excludes Nifty 50 and Silver BeES as per strict user preferences.
+ * Persistent: Bucket remains permanent; changes only if severe fundamental damage occurs.
+ */
 const ETF_BASKET = [
-  { symbol: 'NIFTYBEES', name: 'Nippon India Nifty 50 ETF', category: 'Benchmark (Large-Cap)', ticker: 'NIFTYBEES.NS' },
-  { symbol: 'BANKBEES', name: 'Nippon India Nifty Bank ETF', category: 'Banking & Financials', ticker: 'BANKBEES.NS' },
-  { symbol: 'JUNIORBEES', name: 'Nippon India Nifty Next 50 ETF', category: 'Next 50 High Growth', ticker: 'JUNIORBEES.NS' },
-  { symbol: 'MID150BEES', name: 'Nippon India Nifty Midcap 150 ETF', category: 'Midcap Compounders', ticker: 'MID150BEES.NS' },
-  { symbol: 'ITBEES', name: 'Nippon India Nifty IT ETF', category: 'Tech & IT Services', ticker: 'ITBEES.NS' },
-  { symbol: 'AUTOBEES', name: 'Nippon India Nifty Auto ETF', category: 'Automobile & EV Theme', ticker: 'AUTOBEES.NS' },
-  { symbol: 'PHARMABEES', name: 'Nippon India Nifty Pharma ETF', category: 'Pharma & Healthcare', ticker: 'PHARMABEES.NS' },
-  { symbol: 'CPSEETF', name: 'CPSE ETF', category: 'High Dividend & PSU Moats', ticker: 'CPSEETF.NS' },
-  { symbol: 'INFRABEES', name: 'Nippon India Infrastructure ETF', category: 'India Capex & Infra', ticker: 'INFRABEES.NS' },
-  { symbol: 'GOLDBEES', name: 'Nippon India Gold ETF', category: 'Physical Gold Hedge', ticker: 'GOLDBEES.NS' },
-  { symbol: 'SILVERBEES', name: 'Nippon India Silver ETF', category: 'Physical Silver / Industrial', ticker: 'SILVERBEES.NS' },
-  { symbol: 'MON100', name: 'Motilal Oswal Nasdaq 100 ETF', category: 'US Tech (Apple/NVDA/MSFT)', ticker: 'MON100.NS' },
+  { symbol: 'HDFCSML250', name: 'HDFC Nifty Smallcap 250 ETF', category: 'Smallcap High-Growth Compounders', ticker: 'HDFCSML250.NS' },
+  { symbol: 'MID150BEES', name: 'Nippon India Nifty Midcap 150 ETF', category: 'Midcap 150 Growth Leaders', ticker: 'MID150BEES.NS' },
+  { symbol: 'JUNIORBEES', name: 'Nippon India Nifty Next 50 ETF', category: 'Next 50 Emerging Bluechips', ticker: 'JUNIORBEES.NS' },
+  { symbol: 'DEFENCE', name: 'Motilal Oswal Nifty Defence ETF', category: 'Strategic Defence & Aerospace Moat', ticker: 'DEFENCE.NS' },
+  { symbol: 'METALIETF', name: 'ICICI Prudential Nifty Metal ETF', category: 'Metals & Mining Supercycle', ticker: 'METALIETF.NS' },
+  { symbol: 'PSUBNKBEES', name: 'Nippon India Nifty PSU Bank ETF', category: 'Public Sector (PSU) Banks', ticker: 'PSUBNKBEES.NS' },
+  { symbol: 'PVTBANIETF', name: 'ICICI Prudential Private Bank ETF', category: 'Private Banking Giants', ticker: 'PVTBANIETF.NS' },
+  { symbol: 'ITBEES', name: 'Nippon India Nifty IT ETF', category: 'Tech & Global Software Moats', ticker: 'ITBEES.NS' },
+  { symbol: 'AUTOBEES', name: 'Nippon India Nifty Auto ETF', category: 'Automobile & EV Mobility', ticker: 'AUTOBEES.NS' },
+  { symbol: 'PHARMABEES', name: 'Nippon India Nifty Pharma ETF', category: 'Pharma & Healthcare Resilience', ticker: 'PHARMABEES.NS' },
+  { symbol: 'CONSUMBEES', name: 'Nippon India Nifty Consumption ETF', category: 'Domestic Consumption & FMCG', ticker: 'CONSUMBEES.NS' },
+  { symbol: 'CPSEETF', name: 'CPSE ETF (PSU Giants)', category: 'High Dividend Sovereign Moats', ticker: 'CPSEETF.NS' },
+  { symbol: 'INFRABEES', name: 'Nippon India Infrastructure ETF', category: 'India Capex & Infrastructure', ticker: 'INFRABEES.NS' },
+  { symbol: 'GOLDBEES', name: 'Nippon India Gold ETF', category: 'Physical Gold Inflation Hedge', ticker: 'GOLDBEES.NS' },
+  { symbol: 'MON100', name: 'Motilal Oswal Nasdaq 100 ETF', category: 'US Tech Leaders (Apple/NVDA/MSFT)', ticker: 'MON100.NS' },
   { symbol: 'MAFANG', name: 'Mirae Asset NYSE FANG+ ETF', category: 'Global Mega-Cap Innovation', ticker: 'MAFANG.NS' }
 ];
 
@@ -5588,8 +5659,8 @@ function setupEtfDashboardLayout_() {
   sh.clear();
 
   // Banner
-  sh.getRange('A1:N1').merge()
-    .setValue('🏛️ ALL-WEATHER TACTICAL ETF BUCKET (SECTORS, US TECH, GOLD & BENCHMARKS)')
+  sh.getRange('A1:P1').merge()
+    .setValue('🏛️ ALL-WEATHER TACTICAL ETF BUCKET (US TECH, DEFENCE, METALS, BANKS, SECTORS & GROWTH)')
     .setFontSize(14)
     .setFontWeight('bold')
     .setBackground('#1B5E20')
@@ -5601,9 +5672,9 @@ function setupEtfDashboardLayout_() {
   sh.getRange('A2').setValue('Last Evaluated:').setFontWeight('bold');
   sh.getRange('B2').setValue(new Date()).setNumberFormat('yyyy-MM-dd HH:mm:ss');
   sh.getRange('C2').setValue('Curated Bucket:').setFontWeight('bold');
-  sh.getRange('D2').setValue('13 Institutional Core ETFs').setFontWeight('bold').setFontColor('#2E7D32');
+  sh.getRange('D2').setValue('16 Institutional Core ETFs').setFontWeight('bold').setFontColor('#2E7D32');
   sh.getRange('E2').setValue('Core Strategy:').setFontWeight('bold');
-  sh.getRange('F2:N2').merge().setValue('Tactical Tranche Accumulation on 5-15% Dips & 200 SMA Support. Momentum Riding on 52W High Breakouts.')
+  sh.getRange('F2:P2').merge().setValue('Long-Term Tranche Accumulation on 1.5% - 3%+ Dips & 200 SMA Support. Cross-matched with personal portfolio for Averaging Down.')
     .setFontColor('#37474F').setFontStyle('italic');
   sh.setRowHeight(2, 22);
 
@@ -5617,118 +5688,223 @@ function setupEtfDashboardLayout_() {
   sh.setRowHeight(4, 28);
   sh.setFrozenRows(4);
 
-  sh.setColumnWidth(1, 95);  // Symbol
-  sh.setColumnWidth(2, 175); // ETF Name
-  sh.setColumnWidth(3, 140); // Asset Category
-  sh.setColumnWidth(4, 85);  // CMP
-  sh.setColumnWidth(5, 95);  // 52W High
-  sh.setColumnWidth(6, 95);  // 52W Low
-  sh.setColumnWidth(7, 90);  // Discount %
-  sh.setColumnWidth(8, 85);  // 50 SMA
-  sh.setColumnWidth(9, 85);  // 200 SMA
-  sh.setColumnWidth(10, 95); // Dist 200 SMA %
-  sh.setColumnWidth(11, 75); // RSI 14
-  sh.setColumnWidth(12, 90); // 1M Return %
-  sh.setColumnWidth(13, 160); // Signal
-  sh.setColumnWidth(14, 280); // Action Plan
+  sh.setColumnWidth(1, 50);  // Rank
+  sh.setColumnWidth(2, 105); // Symbol
+  sh.setColumnWidth(3, 200); // ETF Name
+  sh.setColumnWidth(4, 160); // Asset Category
+  sh.setColumnWidth(5, 85);  // CMP
+  sh.setColumnWidth(6, 95);  // Today Change %
+  sh.setColumnWidth(7, 95);  // 52W High
+  sh.setColumnWidth(8, 95);  // 52W Low
+  sh.setColumnWidth(9, 90);  // Discount %
+  sh.setColumnWidth(10, 85); // 50 SMA
+  sh.setColumnWidth(11, 85); // 200 SMA
+  sh.setColumnWidth(12, 95); // Dist 200 SMA %
+  sh.setColumnWidth(13, 75); // RSI 14
+  sh.setColumnWidth(14, 230);// Portfolio Status
+  sh.setColumnWidth(15, 220);// Signal
+  sh.setColumnWidth(16, 340);// Action Plan
 }
 
 /**
- * Runs full scan on all 13 ETFs and refreshes dashboard & alerts
+ * Runs full scan on all 16 ETFs and refreshes dashboard & alerts
  */
-function startEtfScan(optionalChatId = null) {
+function startEtfScan() {
   log_('INFO', 'startEtfScan', 'Starting All-Weather ETF Bucket Radar scan...');
   setupEtfDashboardLayout_();
 
   const results = scanEtfBucket_();
   writeEtfDashboard_(results);
 
-  // Check for actionable alerts
+  // Check for actionable dip alerts (-1.4%, -2%, -3% daily dip, or high value discount)
   const actionable = results.filter(r => 
-    r.signal.indexOf('AGGRESSIVE DIP') >= 0 || 
-    r.signal.indexOf('TACTICAL') >= 0 || 
-    r.signal.indexOf('BREAKOUT') >= 0
+    r.dayChangePct <= -1.4 || 
+    r.discount >= 6.0 || 
+    r.signal.indexOf('DIP') >= 0 ||
+    r.signal.indexOf('AVERAGE DOWN') >= 0
   );
 
-  if (optionalChatId) {
-    sendEtfTelegramSummaryDirect_(optionalChatId, results);
-  } else if (actionable.length > 0) {
+  if (actionable.length > 0) {
     sendEtfTelegramAlert_(actionable);
   }
 
-  notifyUser_('All-Weather ETF Bucket evaluated (' + results.length + ' ETFs). Found ' + actionable.length + ' actionable setups.', 'ETF Radar Complete');
+  notifyUser_('All-Weather ETF Bucket evaluated (' + results.length + ' ETFs). Found ' + actionable.length + ' accumulation setups.', 'ETF Radar Complete');
 }
 
 /**
- * Technical computation engine for ETF Basket
+ * Technical computation engine for ETF Basket.
+ * Parallel batch fetching of all 16 ETFs via UrlFetchApp.fetchAll.
+ * Measures daily price dip (-1.5%, -2%, -3%+) and matches with personal portfolio for averaging down.
  */
 function scanEtfBucket_() {
   const results = [];
+  const portMap = getPortfolioHoldingsMap_();
+
+  const p2 = Math.floor(Date.now() / 1000);
+  const p1 = p2 - 420 * 86400; // 420 days gives 280+ trading bars, enough for full 200 SMA
+
+  const requests = ETF_BASKET.map(etf => ({
+    url: 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(etf.ticker) +
+      '?period1=' + p1 + '&period2=' + p2 + '&interval=1d&events=div%2Csplits',
+    muteHttpExceptions: true,
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+  }));
+
+  let responses = [];
+  try {
+    responses = UrlFetchApp.fetchAll(requests);
+  } catch(e) {
+    responses = requests.map(req => {
+      try { return UrlFetchApp.fetch(req.url, req); } catch(err) { return null; }
+    });
+  }
 
   for (let i = 0; i < ETF_BASKET.length; i++) {
     const etf = ETF_BASKET[i];
-    try {
-      const bars = fetchDailyBars_(etf.ticker, 260);
-      if (!bars || bars.length < 30) {
-        log_('WARN', 'scanEtfBucket_', 'Insufficient bars for ' + etf.symbol);
-        continue;
+    const resp = responses[i];
+
+    let cmp = 0;
+    let dayChangePct = 0;
+    let high52W = 0;
+    let low52W = 0;
+    let discount = 0;
+    let sma50 = 0;
+    let sma200 = 0;
+    let dist200 = 0;
+    let rsi14 = 50;
+
+    let hasData = false;
+    if (resp && resp.getResponseCode() === 200) {
+      try {
+        const j = JSON.parse(resp.getContentText());
+        if (j.chart && j.chart.result && j.chart.result[0]) {
+          const res = j.chart.result[0];
+          const q = res.indicators.quote[0];
+          const closes = (q.close || []).filter(v => typeof v === 'number' && !isNaN(v) && v > 0);
+          const highs = (q.high || []).filter(v => typeof v === 'number' && !isNaN(v) && v > 0);
+          const lows = (q.low || []).filter(v => typeof v === 'number' && !isNaN(v) && v > 0);
+
+          if (closes.length >= 5) {
+            hasData = true;
+            cmp = round_(closes[closes.length - 1], 2);
+            const prevClose = closes.length >= 2 ? round_(closes[closes.length - 2], 2) : cmp;
+            dayChangePct = prevClose > 0 ? round_(((cmp - prevClose) / prevClose) * 100, 2) : 0;
+
+            high52W = round_(Math.max.apply(null, highs), 2);
+            low52W = round_(Math.min.apply(null, lows), 2);
+            discount = high52W > 0 ? round_(((high52W - cmp) / high52W) * 100, 2) : 0;
+
+            sma50 = round_(sma_(closes, 50), 2);
+            sma200 = round_(sma_(closes, 200), 2);
+            dist200 = sma200 > 0 ? round_(((cmp - sma200) / sma200) * 100, 2) : 0;
+            rsi14 = round_(rsi_(closes, 14), 1);
+          }
+        }
+      } catch(err) {
+        log_('WARN', 'scanEtfBucket_', 'Parse error for ' + etf.symbol + ': ' + err.message);
       }
-
-      const cmp = round_(bars[bars.length - 1].close, 2);
-      let high52W = 0;
-      let low52W = Infinity;
-      for (let k = 0; k < bars.length; k++) {
-        if (bars[k].high > high52W) high52W = bars[k].high;
-        if (bars[k].low < low52W) low52W = bars[k].low;
-      }
-      high52W = round_(high52W, 2);
-      low52W = round_(low52W, 2);
-
-      const discount = high52W > 0 ? round_(((high52W - cmp) / high52W) * 100, 2) : 0;
-      const sma50 = round_(calculateSMA_(bars, 50), 2);
-      const sma200 = round_(calculateSMA_(bars, 200), 2);
-      const dist200 = sma200 > 0 ? round_(((cmp - sma200) / sma200) * 100, 2) : 0;
-      const rsi14 = round_(calculateRSI_(bars, 14), 1);
-      const ret1m = bars.length >= 22 ? round_(((cmp - bars[bars.length - 22].close) / bars[bars.length - 22].close) * 100, 2) : 0;
-
-      // Determine Institutional Signal
-      let signal = '⚪ HOLD / DISCIPLINED SIP';
-      let action = 'Trading in fair value corridor. Continue regular systematic investment.';
-
-      if (discount >= 8 && (rsi14 <= 42 || dist200 <= 2.5)) {
-        signal = '🟢 AGGRESSIVE DIP ACCUMULATE';
-        action = 'Major institutional discount (-' + discount + '%). Prime 25% capital tranche deployment zone near support.';
-      } else if (discount >= 4.5 || (rsi14 <= 46 && dist200 <= 4)) {
-        signal = '🟡 TACTICAL ACCUMULATE';
-        action = 'Healthy pullback (-' + discount + '%). Deploy 15% staggered tranche or boost SIP allocation.';
-      } else if (discount <= 1.5 && rsi14 >= 62) {
-        signal = '🔥 MOMENTUM BREAKOUT';
-        action = 'Breaking to fresh highs with momentum. Ride trend; avoid chasing lump sum until pullback.';
-      }
-
-      results.push({
-        symbol: etf.symbol,
-        name: etf.name,
-        category: etf.category,
-        cmp: cmp,
-        high52W: high52W,
-        low52W: low52W,
-        discount: discount,
-        sma50: sma50,
-        sma200: sma200,
-        dist200: dist200,
-        rsi14: rsi14,
-        ret1m: ret1m,
-        signal: signal,
-        action: action
-      });
-    } catch(err) {
-      log_('ERROR', 'scanEtfBucket_', 'Failed scanning ' + etf.symbol + ': ' + err.message);
     }
+
+    // Match with User's Personal Portfolio (LT_PORTFOLIO)
+    const isOwned = Boolean(portMap[etf.symbol]);
+    const held = isOwned ? portMap[etf.symbol] : null;
+
+    let portStatus = '✨ NOT IN PORTFOLIO (Watchlist)';
+    let isLoss = false;
+    let mtmPct = 0;
+    if (isOwned) {
+      isLoss = cmp > 0 && cmp < held.avgPrice;
+      mtmPct = held.avgPrice > 0 ? round_(((cmp - held.avgPrice) / held.avgPrice) * 100, 1) : 0;
+      const mtmSign = mtmPct >= 0 ? '+' : '';
+      portStatus = '💼 IN PORTFOLIO (Avg: ₹' + held.avgPrice + ' | ' + held.qty + ' units | ' + mtmSign + mtmPct + '%)';
+    }
+
+    // Institutional Signal & Action Plan
+    let signal = '⚪ WATCHLIST (Fair Value)';
+    let action = 'Trading in fair value corridor. Wait for 1.5% - 3%+ dip or 200 SMA support.';
+
+    if (isOwned) {
+      signal = '⚪ IN PORTFOLIO: HOLD / SIP';
+      action = 'Core long-term compounder. Maintain existing position or continue disciplined SIP.';
+    }
+
+    // Dip Triggers: 1.5%, 2%, 3%+ or deep 52W discount
+    if (dayChangePct <= -3.0 || discount >= 12.0) {
+      if (isOwned && isLoss) {
+        signal = '🟢 PORTFOLIO MAJOR DIP: AVERAGE DOWN (30% TRANCHE)';
+        action = 'Aggressive dip (-' + Math.abs(dayChangePct) + '% today). In portfolio @ ₹' + held.avgPrice + ' (MTM ' + mtmPct + '%). Prime institutional window to heavily average down!';
+      } else if (isOwned) {
+        signal = '🟢 PORTFOLIO MAJOR DIP: ADD TRANCHE (30%)';
+        action = 'Aggressive dip (-' + Math.abs(dayChangePct) + '% today). In portfolio in profit. Deploy 30% tranche to compound long-term.';
+      } else {
+        signal = '🟢 MAJOR VALUE DIP: ACCUMULATE (30% TRANCHE)';
+        action = 'Deep value dip (-' + Math.abs(dayChangePct) + '% today | -' + discount + '% from 52W High). Heavy capital accumulation zone near 200 SMA.';
+      }
+    } else if (dayChangePct <= -2.0 || discount >= 7.5) {
+      if (isOwned && isLoss) {
+        signal = '🟢 PORTFOLIO DIP: AVERAGE DOWN (25% TRANCHE)';
+        action = 'Strong dip (-' + Math.abs(dayChangePct) + '% today). In portfolio @ ₹' + held.avgPrice + ' (MTM ' + mtmPct + '%). Prime window to lower average cost.';
+      } else if (isOwned) {
+        signal = '🟢 PORTFOLIO DIP: ADD ON PULLBACK';
+        action = 'Healthy dip (-' + Math.abs(dayChangePct) + '% today). In portfolio in profit. Deploy 25% tranche to compound.';
+      } else {
+        signal = '🟢 VALUE DIP: ACCUMULATE (25% TRANCHE)';
+        action = 'Strong pullback (-' + Math.abs(dayChangePct) + '% today | -' + discount + '% from 52W High). Prime 25% tranche buy zone.';
+      }
+    } else if (dayChangePct <= -1.4 || discount >= 4.5 || (rsi14 <= 45 && dist200 <= 3.5 && dist200 >= -1.0)) {
+      if (isOwned && isLoss) {
+        signal = '🟡 PORTFOLIO DIP: TACTICAL AVERAGE DOWN';
+        action = 'Dip of -' + Math.abs(dayChangePct) + '% today. In portfolio @ ₹' + held.avgPrice + '. Deploy 15% tranche to lower average price.';
+      } else if (isOwned) {
+        signal = '🟡 PORTFOLIO DIP: TACTICAL ADD';
+        action = 'Moderate pullback (-' + Math.abs(dayChangePct) + '% today). Add 15% tranche to expand position.';
+      } else {
+        signal = '🟡 TACTICAL DIP: ACCUMULATE (15% TRANCHE)';
+        action = 'Healthy pullback (-' + Math.abs(dayChangePct) + '% today | -' + discount + '% from 52W High). Deploy 15% staggered tranche.';
+      }
+    } else if (discount <= 1.5 && rsi14 >= 62) {
+      signal = '🔥 MOMENTUM BREAKOUT';
+      action = 'Breaking to fresh 52W highs. Ride existing holding; avoid lump sum until pullback.';
+    }
+
+    results.push({
+      symbol: etf.symbol,
+      name: etf.name,
+      category: etf.category,
+      cmp: cmp,
+      dayChangePct: dayChangePct,
+      high52W: high52W,
+      low52W: low52W,
+      discount: discount,
+      sma50: sma50,
+      sma200: sma200,
+      dist200: dist200,
+      rsi14: rsi14,
+      isOwned: isOwned,
+      held: held,
+      isLoss: isLoss,
+      portStatus: portStatus,
+      signal: signal,
+      action: action
+    });
   }
 
-  // Sort by highest discount / accumulation priority
-  results.sort((a, b) => b.discount - a.discount);
+  // Institutional Priority Sorting:
+  // 1. Portfolio holdings with Average Down dips first!
+  // 2. Fresh accumulation dips (highest negative dayChangePct / discount) next!
+  // 3. Other portfolio holdings & watchlist items!
+  results.sort((a, b) => {
+    const aIsAvg = (a.signal.indexOf('AVERAGE DOWN') >= 0) ? 1 : 0;
+    const bIsAvg = (b.signal.indexOf('AVERAGE DOWN') >= 0) ? 1 : 0;
+    if (aIsAvg !== bIsAvg) return bIsAvg - aIsAvg;
+
+    const aIsDip = (a.dayChangePct <= -1.4) ? 1 : 0;
+    const bIsDip = (b.dayChangePct <= -1.4) ? 1 : 0;
+    if (aIsDip !== bIsDip) return bIsDip - aIsDip;
+
+    return a.dayChangePct - b.dayChangePct;
+  });
+
   return results;
 }
 
@@ -5739,11 +5915,13 @@ function writeEtfDashboard_(results) {
   const sh = sheet_('ETF_DASHBOARD');
   if (!sh || results.length === 0) return;
 
-  const rows = results.map(r => [
+  const rows = results.map((r, idx) => [
+    idx + 1, // Rank
     r.symbol,
     r.name,
     r.category,
     r.cmp,
+    (r.dayChangePct >= 0 ? '+' : '') + r.dayChangePct + '%',
     r.high52W,
     r.low52W,
     r.discount + '%',
@@ -5751,26 +5929,38 @@ function writeEtfDashboard_(results) {
     r.sma200,
     (r.dist200 >= 0 ? '+' : '') + r.dist200 + '%',
     r.rsi14,
-    (r.ret1m >= 0 ? '+' : '') + r.ret1m + '%',
+    r.portStatus,
     r.signal,
     r.action
   ]);
 
   sh.getRange(5, 1, rows.length, rows[0].length).setValues(rows);
 
-  // Formatting & Color coding
+  // Formatting & Institutional Styling
+  sh.getRange(5, 1, rows.length, 1).setHorizontalAlignment('center').setFontWeight('bold'); // Rank
+  sh.getRange(5, 2, rows.length, 1).setFontWeight('bold'); // Symbol
+  sh.getRange(5, 5, rows.length, 1).setNumberFormat('"₹"#,##0.00').setFontWeight('bold'); // CMP
+  sh.getRange(5, 6, rows.length, 1).setHorizontalAlignment('center').setFontWeight('bold'); // Today Change %
+  sh.getRange(5, 7, rows.length, 2).setNumberFormat('"₹"#,##0.00'); // 52W High, Low
+  sh.getRange(5, 9, rows.length, 1).setHorizontalAlignment('center'); // Discount %
+  sh.getRange(5, 10, rows.length, 2).setNumberFormat('"₹"#,##0.00'); // 50, 200 SMA
+  sh.getRange(5, 12, rows.length, 2).setHorizontalAlignment('center'); // Dist 200 SMA, RSI
+  sh.getRange(5, 14, rows.length, 1).setFontWeight('bold'); // Portfolio Status
+  sh.getRange(5, 15, rows.length, 1).setFontWeight('bold'); // Signal
+  sh.getRange(5, 16, rows.length, 1).setFontStyle('italic'); // Action Plan
+
   for (let i = 0; i < rows.length; i++) {
     const rIdx = 5 + i;
     const sig = results[i].signal;
-    if (sig.indexOf('AGGRESSIVE DIP') >= 0) {
+    if (sig.indexOf('AVERAGE DOWN') >= 0 || sig.indexOf('MAJOR') >= 0 || sig.indexOf('VALUE DIP') >= 0) {
       sh.getRange(rIdx, 1, 1, rows[0].length).setBackground('#E8F5E9'); // Light Green
-      sh.getRange(rIdx, 13).setFontWeight('bold').setFontColor('#1B5E20');
+      sh.getRange(rIdx, 15).setFontColor('#1B5E20');
     } else if (sig.indexOf('TACTICAL') >= 0) {
       sh.getRange(rIdx, 1, 1, rows[0].length).setBackground('#FFFDE7'); // Light Yellow
-      sh.getRange(rIdx, 13).setFontWeight('bold').setFontColor('#F57F17');
+      sh.getRange(rIdx, 15).setFontColor('#F57F17');
     } else if (sig.indexOf('BREAKOUT') >= 0) {
       sh.getRange(rIdx, 1, 1, rows[0].length).setBackground('#E1F5FE'); // Light Blue
-      sh.getRange(rIdx, 13).setFontWeight('bold').setFontColor('#0277BD');
+      sh.getRange(rIdx, 15).setFontColor('#0277BD');
     }
   }
 
@@ -5778,49 +5968,44 @@ function writeEtfDashboard_(results) {
 }
 
 /**
- * Dispatches Telegram alert for high-conviction ETF setups
+ * Dispatches clean, non-messy Telegram alert for actionable ETF dips & averaging opportunities
  */
 function sendEtfTelegramAlert_(actionable) {
   if (!actionable || actionable.length === 0) return;
 
   let msg = 
-    '📦 <b>ADVIK ALL-WEATHER ETF RADAR ALERT</b>\n' +
+    '📦 <b>ALL-WEATHER ETF DIP & ACCUMULATION ALERT</b> 📦\n' +
     '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '🎯 <b>High-Conviction Tactical Opportunities:</b>\n\n';
+    '🎯 <b>Curated ETF Long-Term Opportunities:</b>\n\n';
 
-  actionable.slice(0, 4).forEach(etf => {
+  actionable.slice(0, 6).forEach((etf, idx) => {
+    const dipSign = etf.dayChangePct >= 0 ? '+' : '';
+    let portBadge = '';
+    if (etf.isOwned) {
+      const isLoss = etf.cmp < etf.held.avgPrice;
+      const mtmPct = round_(((etf.cmp - etf.held.avgPrice) / etf.held.avgPrice) * 100, 1);
+      portBadge = '\n   💼 <b>In Portfolio:</b> Avg ₹' + etf.held.avgPrice + ' (' + etf.held.qty + ' units | ' + (mtmPct >= 0 ? '+' : '') + mtmPct + '%)' +
+        (isLoss ? ' ➔ <b>🌟 Prime Window to Average Down!</b>' : ' ➔ <b>Add on Pullback</b>');
+    } else {
+      portBadge = '\n   ✨ <b>Portfolio Status:</b> Fresh Entry (Tranche 1 Buy Zone)';
+    }
+
     msg += 
-      etf.signal.split(' ')[0] + ' <b>#' + etf.symbol + '</b> (' + etf.category + ')\n' +
-      '• <b>CMP:</b> ₹' + etf.cmp + ' | <b>52W High:</b> ₹' + etf.high52W + ' (-' + etf.discount + '% Dip)\n' +
-      '• <b>RSI (14):</b> ' + etf.rsi14 + ' | <b>200 SMA:</b> ₹' + etf.sma200 + ' (' + (etf.dist200 >= 0 ? '+' : '') + etf.dist200 + '%)\n' +
-      '• <b>Signal:</b> ' + etf.signal + '\n' +
-      '• <b>Plan:</b> <i>' + etf.action + '</i>\n\n';
+      (idx + 1) + '. <b>#' + etf.symbol + '</b> — <i>' + etf.name + '</i>\n' +
+      '   📂 <b>Category:</b> ' + etf.category + '\n' +
+      '   💵 <b>CMP:</b> ₹' + etf.cmp + ' | <b>Today:</b> <b>' + dipSign + etf.dayChangePct + '%</b> (52W Dip: -' + etf.discount + '%)\n' +
+      '   📊 <b>200 SMA:</b> ₹' + etf.sma200 + ' (' + (etf.dist200 >= 0 ? '+' : '') + etf.dist200 + '%) | <b>RSI:</b> ' + etf.rsi14 +
+      portBadge + '\n' +
+      '   💡 <b>Action:</b> <i>' + etf.action + '</i>\n\n';
   });
 
   msg += 
     '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '💡 <i>Tip: Reply to this bot with "Maine #GOLDBEES 62 pe 100 shares kharid liye" to record in portfolio!</i>\n' +
-    '⏰ ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss') + ' IST';
+    '🛡️ <i>Strategy: Staggered tranches (15% / 25% / 30%) on dips for disciplined long-term compounding.</i>\n' +
+    '⏰ <b>Time:</b> ' + Utilities.formatDate(new Date(), CFG.TZ, 'dd-MMM-yyyy HH:mm') + ' IST\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━━━━';
 
   sendTelegramAlert_(msg);
-}
-
-function sendEtfTelegramSummaryDirect_(chatId, results) {
-  let msg = 
-    '📦 <b>ADVIK ALL-WEATHER ETF RADAR STATUS</b>\n' +
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n';
-
-  results.forEach(etf => {
-    const icon = etf.signal.split(' ')[0];
-    msg += icon + ' <b>#' + etf.symbol + '</b>: ₹' + etf.cmp + ' | Dip: -' + etf.discount + '% | RSI: ' + etf.rsi14 + '\n   ↳ <i>' + etf.signal + '</i>\n';
-  });
-
-  msg += 
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '💡 <i>Total 13 Core ETFs monitored across India, US Tech, Gold & Sectors.</i>\n' +
-    '⏰ ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss') + ' IST';
-
-  sendTelegramDirect_(chatId, msg);
 }
 
 function installEtfTrigger() {
@@ -5849,1433 +6034,124 @@ function scheduledEtfScan() {
   startEtfScan();
 }
 
-
 // ============================================================================
-// 💼 MODULE 9: NATURAL LANGUAGE PORTFOLIO MANAGER & TELEGRAM HANDLERS
-// ============================================================================
-
-/**
- * Parses user natural language input for Buy / Sell / View commands
- */
-function parsePortfolioCommand_(text) {
-  if (!text || typeof text !== 'string') return null;
-  const raw = text.trim();
-  const lower = raw.toLowerCase();
-
-  // 1. Guard against research questions, technicals, shareholding patterns, advisory inquiries, or general market discussion
-  const isResearchInquiry = (
-    /\b(overbought|oversold|rsi|indicator|technical|chart|sma|ema|moving average|macd|bollinger|stochastic)\b/i.test(lower) ||
-    /\b(institutional holding|promoter holding|shareholding|fii holding|dii holding|public holding)\b/i.test(lower) ||
-    /\b(can i|should i|could i|shall i|why|kyu|kya|kab|kaun|kaise|how|when|what|which|where|suggest|recommend|advice|view|opinion|analysis|prediction|target|rating|broker|fii|dii|safe to|safe hai|good to|right time|kare ya|karna chahiye|karein|karu|soch raha|batao|bataye|battao|samjhao|dekho|fall|gira|crash|dip|correction|breakout|support|resistance)\b/i.test(lower) ||
-    lower.indexOf('?') >= 0 ||
-    /buy\s+or\s+sell/i.test(lower) ||
-    /kharide\s+ya\s+beche/i.test(lower)
-  );
-  if (isResearchInquiry) return null;
-
-  // 2. Check if user wants to VIEW portfolio
-  const isView = (
-    (lower.indexOf('portfolio') >= 0 || /\b(meri holding|apni holding|mera holding|holdings dikhao|holding dikhao|my holdings|holdings?|\/holdings?)\b/i.test(lower)) &&
-    lower.indexOf('institutional') < 0 && lower.indexOf('promoter') < 0 &&
-    lower.indexOf('kharid') < 0 && lower.indexOf('buy') < 0 && lower.indexOf('bought') < 0 &&
-    lower.indexOf('bech') < 0 && lower.indexOf('sell') < 0 && lower.indexOf('sold') < 0 &&
-    lower.indexOf('add') < 0 && lower.indexOf('exit') < 0 && lower.indexOf('hata') < 0
-  );
-  if (isView) return { action: 'VIEW' };
-
-  // 3. Strict Execution Intent Detection (Orders only!)
-  let action = null;
-  if (/^\/buy\b/i.test(raw) || /maine.*(?:kharid|buy|le\s*li)/i.test(lower) || /kharid\s*(?:liya|liye)/i.test(lower) || /\b(bought|purchased)\b.*\b\d+\b/i.test(lower) || /\b(buy|add)\s+\d+\b/i.test(lower) || /\b\d+\s*(?:shares?|qty|stocks?)\s*(?:kharid|buy|le\s*liye)/i.test(lower)) {
-    action = 'BUY';
-  } else if (/^\/sell\b/i.test(raw) || /maine.*(?:bech|sell|exit|nikal)/i.test(lower) || /bech\s*(?:diya|diye)/i.test(lower) || /\b(sold)\b.*\b\d+\b/i.test(lower) || /\b(sell|exit)\s+\d+\b/i.test(lower) || /\b\d+\s*(?:shares?|qty|stocks?)\s*(?:bech|sell|nikal)/i.test(lower)) {
-    action = 'SELL';
-  }
-  if (!action) return null;
-
-  // 3. Extract Symbol
-  let matchedSymbol = '';
-  const aliasMap = {
-    'HDFC': 'HDFCBANK', 'HDFCBANK': 'HDFCBANK',
-    'ICICI': 'ICICIBANK', 'ICICIBANK': 'ICICIBANK',
-    'SBI': 'SBIN', 'SBIN': 'SBIN',
-    'INFY': 'INFY', 'INFOSYS': 'INFY',
-    'TCS': 'TCS',
-    'RELIANCE': 'RELIANCE', 'RIL': 'RELIANCE',
-    'AIRTEL': 'BHARTIARTL', 'BHARTI': 'BHARTIARTL',
-    'ITC': 'ITC',
-    'LT': 'LT', 'L&T': 'LT', 'LARSEN': 'LT',
-    'TATAMOTORS': 'TATAMOTORS', 'TATA MOTORS': 'TATAMOTORS',
-    'TATASTEEL': 'TATASTEEL', 'TATA STEEL': 'TATASTEEL',
-    'TATAPOWER': 'TATAPOWER', 'TATA POWER': 'TATAPOWER',
-    'TATACONSUM': 'TATACONSUM', 'TATA CONSUMER': 'TATACONSUM',
-    'KOTAK': 'KOTAKBANK', 'KOTAKBANK': 'KOTAKBANK',
-    'AXIS': 'AXISBANK', 'AXISBANK': 'AXISBANK',
-    'BAJFINANCE': 'BAJFINANCE', 'BAJAJ FINANCE': 'BAJFINANCE',
-    'BAJAJFINSV': 'BAJAJFINSV', 'BAJAJ FINSERV': 'BAJAJFINSV',
-    'BAJAJ-AUTO': 'BAJAJ-AUTO', 'BAJAJ AUTO': 'BAJAJ-AUTO',
-    'MARUTI': 'MARUTI', 'MARUTI SUZUKI': 'MARUTI',
-    'SUNPHARMA': 'SUNPHARMA', 'SUN PHARMA': 'SUNPHARMA',
-    'TITAN': 'TITAN', 'ZOMATO': 'ZOMATO', 'PAYTM': 'PAYTM',
-    'HAL': 'HAL', 'BEL': 'BEL', 'MAZDOCK': 'MAZDOCK',
-    'NCC': 'NCC', 'BHEL': 'BHEL', 'SAIL': 'SAIL', 'VEDL': 'VEDL',
-    'IRCTC': 'IRCTC', 'IRFC': 'IRFC', 'RVNL': 'RVNL', 'IREDA': 'IREDA', 'SUZLON': 'SUZLON',
-    'WIPRO': 'WIPRO', 'TECHM': 'TECHM', 'TECH MAHINDRA': 'TECHM',
-    'HCLTECH': 'HCLTECH', 'HCL TECH': 'HCLTECH',
-    'COALINDIA': 'COALINDIA', 'COAL INDIA': 'COALINDIA',
-    'NTPC': 'NTPC', 'POWERGRID': 'POWERGRID', 'ONGC': 'ONGC',
-    'ADANIENT': 'ADANIENT', 'ADANI ENTERPRISES': 'ADANIENT',
-    'ADANIPORTS': 'ADANIPORTS', 'ADANI PORTS': 'ADANIPORTS',
-    'ULTRACEMCO': 'ULTRACEMCO', 'ULTRATECH': 'ULTRACEMCO',
-    'GRASIM': 'GRASIM', 'ASIANPAINT': 'ASIANPAINT', 'ASIAN PAINTS': 'ASIANPAINT',
-    'NESTLEIND': 'NESTLEIND', 'NESTLE': 'NESTLEIND',
-    'BRITANNIA': 'BRITANNIA', 'DLF': 'DLF',
-    'GODREJPROP': 'GODREJPROP', 'GODREJ PROPERTIES': 'GODREJPROP',
-    'APOLLOHOSP': 'APOLLOHOSP', 'APOLLO HOSPITALS': 'APOLLOHOSP',
-    'SBILIFE': 'SBILIFE', 'SBI LIFE': 'SBILIFE',
-    'HDFCLIFE': 'HDFCLIFE', 'HDFC LIFE': 'HDFCLIFE',
-    'LICI': 'LICI', 'LIC': 'LICI',
-    'INDHOTEL': 'INDHOTEL', 'INDIAN HOTELS': 'INDHOTEL',
-    'HINDALCO': 'HINDALCO',
-    'DMART': 'DMART', 'AVENUE SUPERMARTS': 'DMART',
-    'TRENT': 'TRENT',
-    'NIFTYBEES': 'NIFTYBEES', 'BANKBEES': 'BANKBEES',
-    'GOLDBEES': 'GOLDBEES', 'SILVERBEES': 'SILVERBEES',
-    'MON100': 'MON100', 'MAFANG': 'MAFANG',
-    'CPSEETF': 'CPSEETF', 'ITBEES': 'ITBEES'
-  };
-
-  for (let alias in aliasMap) {
-    const reg = new RegExp('\\b' + alias + '\\b', 'i');
-    if (reg.test(raw)) {
-      matchedSymbol = aliasMap[alias];
-      break;
-    }
-  }
-
-  // Full universe check if not in aliases
-  if (!matchedSymbol) {
-    const universe = getUniverse_();
-    for (let i = 0; i < universe.length; i++) {
-      const sym = universe[i].symbol;
-      const reg = new RegExp('\\b' + sym + '\\b', 'i');
-      if (reg.test(raw)) {
-        matchedSymbol = sym;
-        break;
-      }
-    }
-  }
-
-  if (!matchedSymbol) return null;
-
-  let qty = 0;
-  let price = 0;
-
-  // 1. Extract Qty if marked with shares/qty/quantity/piece/nag
-  const qtyMatch = raw.match(/(\d+(?:\.\d+)?)\s*(?:shares?|qty|quantity|piece|pcs|nag|stocks?)\b/i);
-  if (qtyMatch) {
-    qty = Number(qtyMatch[1]);
-  }
-
-  // 2. Extract Price
-  const priceRegexes = [
-    /(\d+(?:\.\d+)?)\s*(?:ke\s*bhav|pe\s*bhav|rupaye|rs\.?|inr|₹)/i,
-    /(\d+(?:\.\d+)?)\s*(?:pe|par)\b/i,
-    /(?:bhav|rate|price|at|@|per|₹|rs\.?)\s*(\d+(?:\.\d+)?)/i
-  ];
-
-  for (let j = 0; j < priceRegexes.length; j++) {
-    const m = raw.match(priceRegexes[j]);
-    if (m) {
-      const val = Number(m[1]);
-      if (val !== qty) {
-        price = val;
-        break;
-      }
-    }
-  }
-
-  // Fallback number matching
-  const numbers = [];
-  const numRegex = /\b\d+(?:\.\d+)?\b/g;
-  let matchItem;
-  while ((matchItem = numRegex.exec(raw)) !== null) {
-    const n = Number(matchItem[0]);
-    if (n !== 2024 && n !== 2025 && n !== 2026 && n !== 2027) {
-      numbers.push(n);
-    }
-  }
-
-  if (qty === 0 || price === 0) {
-    if (qty > 0 && price === 0) {
-      price = numbers.find(x => x !== qty) || 0;
-    } else if (price > 0 && qty === 0) {
-      qty = numbers.find(x => x !== price) || 0;
-    } else if (numbers.length >= 2) {
-      price = Math.max(numbers[0], numbers[1]);
-      qty = Math.min(numbers[0], numbers[1]);
-    } else if (numbers.length === 1) {
-      qty = numbers[0];
-    }
-  }
-
-  return { action: action, symbol: matchedSymbol, price: price, qty: qty };
-}
-
-/**
- * Executes a Buy/Add order in LT_PORTFOLIO
- */
-function executePortfolioBuyCommand_(chatId, symbol, buyPrice, qty) {
-  const lock = LockService.getScriptLock();
-  let hasLock = false;
-  try {
-    hasLock = lock.tryLock(10000);
-    const sh = sheet_('LT_PORTFOLIO');
-    setupLtPortfolioTemplate(false);
-
-    // If price not specified or 0, fetch live CMP
-    if (!buyPrice || buyPrice <= 0) {
-      try {
-        const bars = fetchDailyBars_(defaultYahooTicker_(symbol, 'NSE'), 5);
-        if (bars && bars.length > 0) {
-          buyPrice = round_(bars[bars.length - 1].close, 2);
-        }
-      } catch(e) {}
-    }
-    if (!qty || qty <= 0) qty = 1;
-
-    const lastRow = sh.getLastRow();
-    let existingRow = -1;
-    let oldQty = 0;
-    let oldAvgPrice = 0;
-
-    if (lastRow >= 5) {
-      const data = sh.getRange(5, 1, lastRow - 4, 6).getValues();
-      for (let i = 0; i < data.length; i++) {
-        if (String(data[i][0]).trim().toUpperCase() === symbol) {
-          existingRow = 5 + i;
-          oldAvgPrice = Number(data[i][3]) || 0;
-          oldQty = Number(data[i][4]) || 0;
-          break;
-        }
-      }
-    }
-
-    let newQty = qty;
-    let newAvgPrice = buyPrice;
-    let isAveraging = false;
-
-    if (existingRow > 0 && oldQty > 0) {
-      isAveraging = true;
-      newQty = oldQty + qty;
-      newAvgPrice = round_(((oldAvgPrice * oldQty) + (buyPrice * qty)) / newQty, 2);
-      sh.getRange(existingRow, 4).setValue(newAvgPrice);
-      sh.getRange(existingRow, 5).setValue(newQty);
-      sh.getRange(existingRow, 6).setValue(round_(newAvgPrice * newQty, 2));
-    } else {
-      const targetRow = lastRow >= 5 ? lastRow + 1 : 5;
-      const emptyRow = new Array(HEADERS.LT_PORTFOLIO.length).fill('');
-      emptyRow[0] = symbol;
-      emptyRow[3] = buyPrice;
-      emptyRow[4] = qty;
-      emptyRow[5] = round_(buyPrice * qty, 2);
-      sh.getRange(targetRow, 1, 1, emptyRow.length).setValues([emptyRow]);
-    }
-
-    // Atomic flush to commit changes to Google Sheets storage
-    SpreadsheetApp.flush();
-
-    // Trigger auto evaluation in background
-    try {
-      evaluateLtPortfolio();
-    } catch(e) {
-      log_('WARN', 'executePortfolioBuyCommand_', 'Auto audit error: ' + e.message);
-    }
-
-    const totalInvested = round_(newAvgPrice * newQty, 2);
-    const msg = 
-      '✅ <b>PORTFOLIO UPDATED: BUY RECORDED</b>\n' +
-      '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-      '📌 <b>Stock:</b> #' + symbol + '\n' +
-      (isAveraging ? 
-        '➕ <b>New Shares Added:</b> ' + qty + ' @ ₹' + round_(buyPrice, 2) + '\n' +
-        '📦 <b>Previous Holding:</b> ' + oldQty + ' shares (Avg: ₹' + round_(oldAvgPrice, 2) + ')\n' +
-        '📈 <b>Revised Total Holding:</b> ' + newQty + ' shares\n' +
-        '📊 <b>Blended New Avg Price:</b> ₹' + newAvgPrice + '\n' :
-        '➕ <b>Fresh Entry:</b> ' + newQty + ' shares @ ₹' + round_(buyPrice, 2) + '\n'
-      ) +
-      '💰 <b>Total Invested in ' + symbol + ':</b> ₹' + totalInvested.toLocaleString('en-IN') + '\n' +
-      '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-      '🛡️ <i>Sheet "LT_PORTFOLIO" has been updated and audited with 200 SMA & fundamental health!</i>';
-
-    sendTelegramDirect_(chatId, msg);
-  } finally {
-    if (hasLock) {
-      try { lock.releaseLock(); } catch(e) {}
-    }
-  }
-}
-
-/**
- * Executes a Sell/Remove order in LT_PORTFOLIO
- */
-function executePortfolioSellCommand_(chatId, symbol, sellPrice, qty) {
-  const lock = LockService.getScriptLock();
-  let hasLock = false;
-  try {
-    hasLock = lock.tryLock(10000);
-    const sh = sheet_('LT_PORTFOLIO');
-    const lastRow = sh.getLastRow();
-
-    if (lastRow < 5) {
-      sendTelegramDirect_(chatId, '⚠️ <b>Portfolio Empty:</b> Aapke portfolio mein filhaal koi stock record nahi hai.');
-      return;
-    }
-
-    const data = sh.getRange(5, 1, lastRow - 4, 6).getValues();
-    let existingRow = -1;
-    let currentQty = 0;
-    let avgBuyPrice = 0;
-
-    for (let i = 0; i < data.length; i++) {
-      if (String(data[i][0]).trim().toUpperCase() === symbol) {
-        existingRow = 5 + i;
-        avgBuyPrice = Number(data[i][3]) || 0;
-        currentQty = Number(data[i][4]) || 0;
-        break;
-      }
-    }
-
-    if (existingRow < 0) {
-      sendTelegramDirect_(chatId, '⚠️ <b>Stock Not Found:</b> #' + symbol + ' aapke portfolio holdings mein nahi mila.');
-      return;
-    }
-
-    const isFullExit = (qty === 0 || qty >= currentQty);
-
-    if (isFullExit) {
-      sh.deleteRow(existingRow);
-      SpreadsheetApp.flush();
-
-      try {
-        if (sh.getLastRow() >= 5) evaluateLtPortfolio();
-        else sh.getRange('A3:AA3').merge().setValue('Portfolio is empty. Add stocks to begin.').setBackground('#F5F5F5').setFontColor('#424242');
-      } catch(e) {}
-
-      const msg = 
-        '✅ <b>PORTFOLIO UPDATED: FULL POSITION CLOSED</b>\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        '📌 <b>Stock:</b> #' + symbol + '\n' +
-        '🏁 <b>Status:</b> Position completely closed (Sold ' + currentQty + ' shares' + (sellPrice > 0 ? ' @ ₹' + round_(sellPrice, 2) : '') + ').\n' +
-        (sellPrice > 0 ? '💰 <b>Gross Realized Inflow:</b> ₹' + round_(sellPrice * currentQty, 2).toLocaleString('en-IN') + '\n' : '') +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        '🛡️ <i>#' + symbol + ' has been removed from your active LT_PORTFOLIO sheet.</i>';
-      sendTelegramDirect_(chatId, msg);
-    } else {
-      const remainingQty = currentQty - qty;
-      sh.getRange(existingRow, 5).setValue(remainingQty);
-      sh.getRange(existingRow, 6).setValue(round_(avgBuyPrice * remainingQty, 2));
-      SpreadsheetApp.flush();
-
-      try {
-        evaluateLtPortfolio();
-      } catch(e) {}
-
-      const msg = 
-        '✅ <b>PORTFOLIO UPDATED: PARTIAL PROFIT HARVESTED</b>\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        '📌 <b>Stock:</b> #' + symbol + '\n' +
-        '➖ <b>Shares Sold:</b> ' + qty + (sellPrice > 0 ? ' @ ₹' + round_(sellPrice, 2) : '') + '\n' +
-        '📦 <b>Remaining Holding:</b> ' + remainingQty + ' shares (Avg: ₹' + round_(avgBuyPrice, 2) + ')\n' +
-        '💰 <b>Remaining Invested:</b> ₹' + round_(avgBuyPrice * remainingQty, 2).toLocaleString('en-IN') + '\n' +
-        (sellPrice > 0 ? '💵 <b>Cash Realized:</b> ₹' + round_(sellPrice * qty, 2).toLocaleString('en-IN') + '\n' : '') +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        '🛡️ <i>Sheet "LT_PORTFOLIO" updated with remaining ' + remainingQty + ' shares.</i>';
-      sendTelegramDirect_(chatId, msg);
-    }
-  } finally {
-    if (hasLock) {
-      try { lock.releaseLock(); } catch(e) {}
-    }
-  }
-}
-
-/**
- * Summarizes the current LT_PORTFOLIO in Telegram
- */
-function executePortfolioViewCommand_(chatId) {
-  const sh = sheet_('LT_PORTFOLIO');
-  const lastRow = sh.getLastRow();
-  if (lastRow < 5) {
-    sendTelegramDirect_(chatId, '💼 <b>Your Portfolio is currently empty!</b>\nAap Telegram pe seedhe message bhej kar stock add kar sakte hain, jaise:\n<i>"Maine aaj RELIANCE 1370 ke bhav pe 50 shares kharid liye"</i>');
-    return;
-  }
-
-  const data = sh.getRange(5, 1, lastRow - 4, 11).getValues();
-  let totalInvested = 0;
-  let totalCurrentVal = 0;
-  let lines = [];
-
-  for (let i = 0; i < data.length; i++) {
-    const sym = data[i][0];
-    if (!sym || !String(sym).trim() || String(sym).indexOf('Portfolio is empty') >= 0) continue;
-    const buyPrice = Number(data[i][3]) || 0;
-    const qty = Number(data[i][4]) || 0;
-    const invested = Number(data[i][5]) || (buyPrice * qty);
-    const cmp = Number(data[i][7]) || buyPrice;
-    const curVal = Number(data[i][8]) || (cmp * qty);
-    const pnl = Number(data[i][9]) || (curVal - invested);
-    const pnlPct = Number(data[i][10]) || (invested > 0 ? round_((pnl / invested) * 100, 2) : 0);
-
-    totalInvested += invested;
-    totalCurrentVal += curVal;
-
-    const icon = pnl >= 0 ? '🟢' : '🔴';
-    lines.push(icon + ' <b>#' + sym + '</b>: ' + qty + ' sh @ ₹' + buyPrice + ' | CMP: ₹' + cmp + ' (' + (pnlPct >= 0 ? '+' : '') + pnlPct + '%)');
-  }
-
-  if (lines.length === 0) {
-    sendTelegramDirect_(chatId, '💼 <b>Your Portfolio is currently empty!</b>\nAap Telegram pe seedhe message bhej kar stock add kar sakte hain, jaise:\n<i>"Maine aaj RELIANCE 1370 ke bhav pe 50 shares kharid liye"</i>');
-    return;
-  }
-
-  const overallPnl = totalCurrentVal - totalInvested;
-  const overallPnlPct = totalInvested > 0 ? round_((overallPnl / totalInvested) * 100, 2) : 0;
-  const pnlIcon = overallPnl >= 0 ? '🟢' : '🔴';
-
-  const reply = 
-    '💼 <b>YOUR INSTITUTIONAL PORTFOLIO SUMMARY</b>\n' +
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '💰 <b>Total Invested:</b> ₹' + round_(totalInvested, 2).toLocaleString('en-IN') + '\n' +
-    '📊 <b>Current Value:</b> ₹' + round_(totalCurrentVal, 2).toLocaleString('en-IN') + '\n' +
-    pnlIcon + ' <b>Net P&L:</b> ₹' + round_(overallPnl, 2).toLocaleString('en-IN') + ' (' + (overallPnlPct >= 0 ? '+' : '') + overallPnlPct + '%)\n' +
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '📋 <b>Holdings (' + data.length + ' Stocks):</b>\n' +
-    lines.slice(0, 10).join('\n') + '\n' +
-    (lines.length > 10 ? '<i>...and ' + (lines.length - 10) + ' more stocks in sheet.</i>\n' : '') +
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '⏰ ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss') + ' IST';
-
-  sendTelegramDirect_(chatId, reply);
-}
-
-/**
- * Summarizes the current INTRADAY_DASHBOARD active setups
- */
-function executeIntradayViewCommand_(chatId) {
-  const sh = sheet_('INTRADAY_DASHBOARD');
-  const lastRow = sh ? sh.getLastRow() : 0;
-  if (!sh || lastRow < 5) {
-    sendTelegramDirect_(chatId, '⚡ <b>LIVE INTRADAY RADAR (Sheet Data)</b>\n━━━━━━━━━━━━━━━━━━━━━━━━━\n• Abhi koi active intraday setup trigger nahi hua hai.\n• Scanners market hours (09:30 AM - 03:00 PM) ke dauran auto-scan karte hain.');
-    return;
-  }
-
-  const data = sh.getRange(5, 1, Math.min(lastRow - 4, 8), 12).getValues();
-  let lines = [];
-  for (let i = 0; i < data.length; i++) {
-    const sym = data[i][0];
-    const type = data[i][1];
-    const entry = data[i][2];
-    const target = data[i][3];
-    const sl = data[i][4];
-    const rr = data[i][5];
-    const icon = String(type).indexOf('BUY') >= 0 ? '🟢' : '🔴';
-    lines.push(icon + ' <b>#' + sym + '</b> — ' + type + ' | Entry: ₹' + entry + ' | Tgt: ₹' + target + ' | SL: ₹' + sl + ' (RR: 1:' + rr + ')');
-  }
-
-  const reply = 
-    '⚡ <b>LIVE INTRADAY RADAR (Sheet Setups)</b>\n' +
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    lines.join('\n') + '\n' +
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '⏰ ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss') + ' IST';
-  sendTelegramDirect_(chatId, reply);
-}
-
-/**
- * Summarizes the current DASHBOARD active swing trades
- */
-function executeSwingTradesViewCommand_(chatId) {
-  const sh = sheet_('DASHBOARD');
-  const lastRow = sh ? sh.getLastRow() : 0;
-  if (!sh || lastRow < 5) {
-    sendTelegramDirect_(chatId, '📈 <b>ACTIVE SWING RADAR (Sheet Data)</b>\n━━━━━━━━━━━━━━━━━━━━━━━━━\n• Abhi koi swing trade trigger nahi hua hai.\n• Daily post-market scan (05:50 PM) ke baad sheet update hoti hai.');
-    return;
-  }
-
-  const data = sh.getRange(5, 1, Math.min(lastRow - 4, 8), 10).getValues();
-  let lines = [];
-  for (let i = 0; i < data.length; i++) {
-    const sym = data[i][0];
-    const entry = data[i][3];
-    const target = data[i][4];
-    const sl = data[i][5];
-    const score = data[i][7];
-    lines.push('🟢 <b>#' + sym + '</b> — BUY | Entry: ₹' + entry + ' | Tgt: ₹' + target + ' | SL: ₹' + sl + ' (Score: ' + score + '/100)');
-  }
-
-  const reply = 
-    '📈 <b>ACTIVE SWING SETUPS (Sheet Data)</b>\n' +
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    lines.join('\n') + '\n' +
-    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '⏰ ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss') + ' IST';
-  sendTelegramDirect_(chatId, reply);
-}
-
-/**
- * Direct FII & DII activity in 2 crisp lines
- */
-function executeFiiDiiCommand_(chatId) {
-  try {
-    const news = fetchLiveMarketNews_('FII DII activity cash market NSE today', 'FII DII');
-    const reply = 
-      '📊 <b>FII / DII INSTITUTIONAL FLOW (Taaza Flow)</b>\n' +
-      '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-      (news ? news : '• FII & DII net activity figures updating post 05:30 PM NSE release.') + '\n' +
-      '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-      '⏰ ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss') + ' IST';
-    sendTelegramDirect_(chatId, reply);
-  } catch(e) {
-    sendTelegramDirect_(chatId, '📊 FII/DII data temporarily unavailable.');
-  }
-}
-
-
-// ============================================================================
-// 🤖 INTERACTIVE TELEGRAM AI ASSISTANT (GEMINI + SHEET TERMINAL INTEGRATION)
+// 📲 MODULE 9: ONE-WAY TELEGRAM LIFECYCLE ALERTS (ACTIVE & CLOSED P&L)
 // ============================================================================
 
 /**
- * Telegram Webhook Handler: Receives incoming user messages from Telegram.
+ * Dispatches an instant alert when an Intraday trade closes (Target Hit / SL Hit / EOD Exit).
+ * Displays whether the trade was positive (gain) or negative (loss) with exact Realized P&L in ₹.
  */
-function doPost(e) {
-  try {
-    if (!e || !e.postData || !e.postData.contents) {
-      return ContentService.createTextOutput('OK');
-    }
-    const update = JSON.parse(e.postData.contents);
-    if (!update.message || !update.message.text) {
-      return ContentService.createTextOutput('OK');
-    }
-
-    // 🛡️ ATOMIC DEDUPLICATION GUARD: Update ID Tracking with LockService
-    // Guarantees strict single-execution atomicity so concurrent Telegram retries never duplicate responses
-    const updateId = update.update_id;
-    const cache = CacheService.getScriptCache();
-    if (updateId) {
-      const lock = LockService.getScriptLock();
-      let hasLock = false;
-      try {
-        hasLock = lock.tryLock(2000);
-        if (hasLock) {
-          const cached = cache.get('TG_UPD_' + updateId);
-          if (cached) {
-            return ContentService.createTextOutput('OK');
-          }
-          cache.put('TG_UPD_' + updateId, '1', 180);
-        } else {
-          const cached = cache.get('TG_UPD_' + updateId);
-          if (cached) return ContentService.createTextOutput('OK');
-          cache.put('TG_UPD_' + updateId, '1', 180);
-        }
-      } catch (lErr) {
-        if (cache.get('TG_UPD_' + updateId)) return ContentService.createTextOutput('OK');
-        cache.put('TG_UPD_' + updateId, '1', 180);
-      } finally {
-        if (hasLock) {
-          try { lock.releaseLock(); } catch(e) {}
-        }
-      }
-    }
-
-    const chatId = update.message.chat.id;
-    const userText = String(update.message.text).trim();
-
-    // 1. Welcome / Help / Greeting Commands (Handled instantly without API call)
-    const cleanLower = userText.toLowerCase().trim().replace(/[!.,?]/g, '');
-    if (['/start', 'help', 'hi', 'hii', 'hiii', 'hello', 'hey', 'namaste', 'kem cho', 'check', 'ping', 'test'].indexOf(cleanLower) >= 0) {
-      const welcome = 
-        '🤖 <b>ADVIK INSTITUTIONAL AI COPILOT</b> 🤖\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        'Aap yahan kisi bhi stock, market event, ETF, ya apne portfolio ke baare mein directly pooch ya manage kar sakte hain!\n\n' +
-        '💼 <b>Portfolio Management:</b>\n' +
-        '• <i>"Maine aaj RELIANCE 1370 ke bhav pe 50 shares kharid liye"</i>\n' +
-        '• <i>"Maine TCS 2550 pe 20 shares bech diye"</i>\n' +
-        '• <i>"Mera portfolio dikhao"</i>\n\n' +
-        '📦 <b>ETF All-Weather Bucket:</b>\n' +
-        '• <i>"/etf"</i> ya <i>"ETF radar dikhao"</i> (13 curated asset class ETFs)\n\n' +
-        '🎯 <b>Universal Market & Research Queries:</b>\n' +
-        '• <i>"why ireda is fall from high"</i>\n' +
-        '• <i>"HDFC Bank aaj kyu gira?"</i>\n' +
-        '• <i>"Gold me girawat aa rahi hai, tab mujhe kis-kis point pe focus karna chahiye?"</i>\n' +
-        '• <i>"Market ka kya haal tha aaj?"</i>\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━';
-      const sent = sendTelegramDirect_(chatId, welcome);
-      if (sent && updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-      return ContentService.createTextOutput('OK');
-    }
-
-    // 2. Check for FII / DII queries (Instant 2-line response)
-    const qLower = userText.toLowerCase().trim();
-    if (qLower.indexOf('fii') >= 0 || qLower.indexOf('dii') >= 0) {
-      executeFiiDiiCommand_(chatId);
-      if (updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-      return ContentService.createTextOutput('OK');
-    }
-
-    // 3. Check for Intraday Sheet setups (Direct from INTRADAY_DASHBOARD)
-    if (qLower.indexOf('intraday') >= 0 || qLower.indexOf('aaj trade') >= 0 || qLower.indexOf('day trade') >= 0) {
-      executeIntradayViewCommand_(chatId);
-      if (updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-      return ContentService.createTextOutput('OK');
-    }
-
-    // 4. Check for Swing Trades Sheet setups (Direct from DASHBOARD)
-    if (qLower.indexOf('swing') >= 0) {
-      executeSwingTradesViewCommand_(chatId);
-      if (updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-      return ContentService.createTextOutput('OK');
-    }
-
-    // 5. Check for Natural Language Portfolio Commands (Direct to/from LT_PORTFOLIO)
-    const portCmd = parsePortfolioCommand_(userText);
-    if (portCmd) {
-      if (portCmd.action === 'BUY') {
-        executePortfolioBuyCommand_(chatId, portCmd.symbol, portCmd.price, portCmd.qty);
-        if (updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-        return ContentService.createTextOutput('OK');
-      } else if (portCmd.action === 'SELL') {
-        executePortfolioSellCommand_(chatId, portCmd.symbol, portCmd.price, portCmd.qty);
-        if (updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-        return ContentService.createTextOutput('OK');
-      } else if (portCmd.action === 'VIEW') {
-        executePortfolioViewCommand_(chatId);
-        if (updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-        return ContentService.createTextOutput('OK');
-      }
-    }
-
-    // 6. Check for ETF queries (Fast Instant Delivery < 100ms)
-    const lowerQ = userText.toLowerCase();
-    if (lowerQ === '/etf' || lowerQ === 'etf' || lowerQ.indexOf('etf bucket') >= 0 || lowerQ.indexOf('etf radar') >= 0) {
-      const shE = sheet_('ETF_DASHBOARD');
-      if (shE && shE.getLastRow() >= 5) {
-        const rows = shE.getRange(5, 1, shE.getLastRow() - 4, 14).getValues();
-        const currentEtfs = rows.map(r => ({
-          symbol: r[0],
-          cmp: r[3],
-          discount: String(r[6]).replace('%', ''),
-          rsi14: r[10],
-          signal: r[12]
-        }));
-        sendEtfTelegramSummaryDirect_(chatId, currentEtfs);
-      } else {
-        // Fast static bucket overview if sheet not yet populated (avoids webhook timeout)
-        const fastMsg = 
-          '📦 <b>ADVIK 13 ALL-WEATHER ETF CURATED BUCKET</b>\n' +
-          '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-          '🏛️ <b>13 Core Assets Monitored Daily (04:00 PM IST):</b>\n\n' +
-          '🇮🇳 <b>Benchmark & Alpha:</b>\n' +
-          '• #NIFTYBEES (Nifty 50 Top Large-Caps)\n' +
-          '• #BANKBEES (Nifty Bank Core Banking)\n' +
-          '• #JUNIORBEES (Next 50 High Growth)\n' +
-          '• #MID150BEES (Midcap Compounders)\n\n' +
-          '🏭 <b>Sector & Capex Moats:</b>\n' +
-          '• #ITBEES (Tech / Software)\n' +
-          '• #AUTOBEES (Auto / EV Transition)\n' +
-          '• #PHARMABEES (Pharma / Healthcare)\n' +
-          '• #CPSEETF (High Dividend PSU Moats)\n' +
-          '• #INFRABEES (India Capex & Infrastructure)\n\n' +
-          '🛡️ <b>Precious Metals & Global Tech:</b>\n' +
-          '• #GOLDBEES (Physical Gold Sovereign Hedge)\n' +
-          '• #SILVERBEES (Silver / Industrial Green Energy)\n' +
-          '• #MON100 (US Nasdaq 100 - Apple, MSFT, NVDA)\n' +
-          '• #MAFANG (Global Mega-Cap Innovation)\n' +
-          '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-          '💡 <i>Rule: Deploy 25% tranches on 8-12% dips near 200 SMA support floor.\nClick "Scan & Audit ETF Bucket" in Google Sheet menu to refresh live CMPs!</i>';
-        sendTelegramDirect_(chatId, fastMsg);
-      }
-      if (updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-      return ContentService.createTextOutput('OK');
-    }
-
-    // 4. Default: Deep Institutional AI & Real-Time Market Analysis
-    try {
-      handleInteractiveTelegramQuery_(chatId, userText);
-      if (updateId) cache.put('TG_UPD_' + updateId, '1', 120);
-    } catch(qErr) {
-      log_('ERROR', 'handleInteractiveTelegramQuery_', qErr.message);
-      sendTelegramDirect_(chatId, '⚠️ <b>Advik AI Alert:</b> Query could not be processed: ' + escapeHtml_(qErr.message));
-    }
-    return ContentService.createTextOutput('OK');
-  } catch(err) {
-    log_('ERROR', 'doPost', err.message);
-    return ContentService.createTextOutput('OK');
-  }
-}
-
-function doGet(e) {
-  const token = getTelegramToken_();
-  const chatId = getTelegramChatId_();
-  const gemKey = getGeminiApiKey_();
-  const sp = PropertiesService.getScriptProperties();
-  const workingModel = sp.getProperty('WORKING_GEMINI_MODEL') || 'gemini-2.0-flash';
-  const lastErr = sp.getProperty('LAST_WEBHOOK_ERROR') || 'None (System Healthy)';
-
-  const html = 
-    '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Advik AI Copilot Webhook</title>' +
-    '<style>' +
-    'body { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; background: #0f172a; color: #f8fafc; padding: 30px; }' +
-    '.card { max-width: 650px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 25px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); border: 1px solid #334155; }' +
-    'h2 { color: #38bdf8; margin-top: 0; border-bottom: 1px solid #334155; padding-bottom: 12px; }' +
-    '.item { margin: 14px 0; display: flex; justify-content: space-between; padding: 10px; background: #0f172a; border-radius: 8px; font-size: 14px; }' +
-    '.label { font-weight: 600; color: #94a3b8; }' +
-    '.ok { color: #4ade80; font-weight: bold; }' +
-    '.err { color: #f87171; font-weight: bold; }' +
-    '.tip { margin-top: 20px; font-size: 13px; color: #cbd5e1; background: #334155; padding: 12px; border-radius: 8px; line-height: 1.5; }' +
-    '</style></head><body>' +
-    '<div class="card">' +
-    '<h2>🤖 ADVIK INSTITUTIONAL AI COPILOT STATUS</h2>' +
-    '<div class="item"><span class="label">Webhook Status:</span><span class="ok">🟢 ACTIVE & LISTENING</span></div>' +
-    '<div class="item"><span class="label">Telegram Bot Token:</span>' + (token ? '<span class="ok">✅ CONFIGURED (' + token.slice(0, 8) + '...)</span>' : '<span class="err">❌ MISSING! Set via Sheet Menu</span>') + '</div>' +
-    '<div class="item"><span class="label">Telegram Chat ID:</span>' + (chatId ? '<span class="ok">✅ CONFIGURED (' + chatId + ')</span>' : '<span class="err">❌ MISSING!</span>') + '</div>' +
-    '<div class="item"><span class="label">Gemini AI API Key:</span>' + (gemKey ? '<span class="ok">✅ CONFIGURED (' + gemKey.slice(0, 8) + '...)</span>' : '<span class="err">❌ MISSING!</span>') + '</div>' +
-    '<div class="item"><span class="label">Active Gemini Model:</span><span class="ok">⚡ ' + workingModel + '</span></div>' +
-    '<div class="item"><span class="label">Last Webhook Log:</span><span>' + lastErr + '</span></div>' +
-    '<div class="tip"><b>💡 Verification Guide:</b><br>If Telegram messages are not receiving replies, make sure you clicked <b>🤖 Activate Interactive Telegram AI Bot (Set Webhook)</b> in the Google Sheet menu and entered this exact Web App URL!</div>' +
-    '</div></body></html>';
-
-  return HtmlService.createHtmlOutput(html).setTitle('Advik Copilot Webhook Status');
-}
-
-function getGeminiApiKey_() {
-  if (CFG.GEMINI_API_KEY && CFG.GEMINI_API_KEY.trim()) return CFG.GEMINI_API_KEY.trim();
-  const sp = PropertiesService.getScriptProperties();
-  let key = sp.getProperty('GEMINI_API_KEY');
-  if (key && key.trim()) return key.trim();
+function dispatchIntradayClosedAlert_(trade) {
+  if (!trade || !trade.symbol) return;
+  const pnlVal = Number(trade.realizedPnl || 0);
+  const pnlSign = pnlVal >= 0 ? '+' : '';
+  const rVal = Number(trade.realizedR || 0);
+  const rSign = rVal >= 0 ? '+' : '';
+  const isProfit = pnlVal > 0;
+  const isLoss = pnlVal < 0;
+  const outcomeLabel = String(trade.outcomeType || 'CLOSED').toUpperCase();
   
-  // Webhook Speed Firewall: NEVER open spreadsheet during webhook doPost
-  if (SpreadsheetApp.getActive()) {
-    try {
-      key = String(getSetting_('GEMINI_API_KEY', '')).trim();
-      if (key) {
-        sp.setProperty('GEMINI_API_KEY', key);
-        return key;
-      }
-    } catch(e) {}
-  }
-  return '';
-}
-
-function promptSetGeminiKey() {
-  const ui = SpreadsheetApp.getUi();
-  const currentKey = getGeminiApiKey_();
-  const resp = ui.prompt(
-    'Gemini AI API Key',
-    'Enter your Google Gemini API Key from https://aistudio.google.com/app/apikey:\n(Current: ' + (currentKey ? 'Saved (Starts with ' + currentKey.substring(0, 8) + '...)' : 'None') + ')',
-    ui.ButtonSet.OK_CANCEL
-  );
-  if (resp.getSelectedButton() === ui.Button.OK) {
-    const val = resp.getResponseText().trim();
-    if (val) {
-      PropertiesService.getScriptProperties().setProperty('GEMINI_API_KEY', val);
-      setSetting_('GEMINI_API_KEY', val);
-      ui.alert('Gemini API Key successfully saved and permanently stored in Script Properties!');
-    }
-  }
-}
-
-function promptSetTelegramWebhook() {
-  const ui = SpreadsheetApp.getUi();
-  const token = getTelegramToken_();
-  if (!token) {
-    ui.alert('Please set your Telegram Bot Token first in "⚙️ Set Telegram Credentials".');
-    return;
+  let header = '⚪ <b>INTRADAY TRADE CLOSED (BREAKEVEN)</b> ⚪';
+  let badge = '⚪ <b>[BREAKEVEN EXIT]</b>';
+  if (isProfit || outcomeLabel.indexOf('TARGET') >= 0) {
+    header = '🟢 <b>INTRADAY TRADE CLOSED (TARGET / GAIN)</b> 🟢';
+    badge = '🎯 <b>[PROFIT / GAIN]</b>';
+  } else if (isLoss || outcomeLabel.indexOf('STOP') >= 0) {
+    header = '🔴 <b>INTRADAY TRADE CLOSED (STOP LOSS / LOSS)</b> 🔴';
+    badge = '🛑 <b>[LOSS / STOPPED]</b>';
   }
 
-  const resp = ui.prompt(
-    'Set Telegram Bot Webhook',
-    'Paste your deployed Google Apps Script Web App URL:\n(e.g. https://script.google.com/macros/s/AKfycb.../exec)',
-    ui.ButtonSet.OK_CANCEL
-  );
+  const msg = 
+    header + '\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '🎯 <b>Stock:</b> #' + trade.symbol + ' (' + (trade.sector || 'NSE') + ')\n' +
+    '📊 <b>Outcome:</b> ' + trade.outcomeType + ' ' + badge + '\n' +
+    '💵 <b>Entry:</b> ₹' + round_(trade.entry, 2) + ' ➔ <b>Exit:</b> ₹' + round_(trade.exitPrice, 2) + '\n' +
+    '📈 <b>Realized R:</b> ' + rSign + round_(rVal, 2) + 'R\n' +
+    '💰 <b>Net Realized P&L:</b> <b>' + pnlSign + '₹' + pnlVal.toLocaleString('en-IN') + '</b>\n' +
+    '📦 <b>Quantity:</b> ' + (trade.qty || 0) + ' shares\n' +
+    '⏰ <b>Exit Time:</b> ' + (trade.exitTime || Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm')) + ' IST\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━━━━';
 
-  if (resp.getSelectedButton() === ui.Button.OK) {
-    const webAppUrl = resp.getResponseText().trim();
-    if (!webAppUrl.startsWith('https://script.google.com/macros/s/')) {
-      ui.alert('Invalid Web App URL. Make sure it starts with https://script.google.com/macros/s/ and ends with /exec');
-      return;
-    }
-
-    try {
-      // drop_pending_updates: true clears any stuck retry queue in Telegram instantly!
-      const tgUrl = 'https://api.telegram.org/bot' + token + '/setWebhook?url=' + encodeURIComponent(webAppUrl) + '&drop_pending_updates=true';
-      const res = UrlFetchApp.fetch(tgUrl, { muteHttpExceptions: true });
-      const json = JSON.parse(res.getContentText());
-      if (json.ok) {
-        ui.alert('🎉 Telegram Webhook Activated Successfully!\nAll pending queues wiped. Your bot is now 100% active and connected!');
-      } else {
-        ui.alert('Telegram Webhook Error: ' + json.description);
-      }
-    } catch(err) {
-      ui.alert('Error setting webhook: ' + err.message);
-    }
-  }
+  sendTelegramAlert_(msg);
 }
 
 /**
- * Diagnostics Tool: Checks current Telegram Webhook Status & pending updates
+ * Dispatches an instant alert when a new Swing trade becomes active.
+ * Contains entry, max buy price, stop loss, target, planned quantity, and 7-10 day horizon.
  */
-function checkTelegramWebhookStatus() {
-  const ui = SpreadsheetApp.getUi();
-  const token = getTelegramToken_();
-  if (!token) {
-    ui.alert('Telegram Bot Token is missing in CFG / Script Properties!');
-    return;
-  }
-  try {
-    const url = 'https://api.telegram.org/bot' + token + '/getWebhookInfo';
-    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-    const json = JSON.parse(res.getContentText());
-    if (json.ok && json.result) {
-      const r = json.result;
-      const statusText = 
-        '🔍 TELEGRAM WEBHOOK DIAGNOSTIC REPORT\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        '• Webhook URL: ' + (r.url ? r.url : '❌ None (Not Set!)') + '\n' +
-        '• Pending Update Count: ' + r.pending_update_count + '\n' +
-        '• Last Error Date: ' + (r.last_error_date ? new Date(r.last_error_date * 1000).toLocaleString('en-IN') : 'None (Healthy)') + '\n' +
-        '• Last Error Message: ' + (r.last_error_message ? r.last_error_message : 'None') + '\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        (r.url ? '🟢 Webhook is registered with Telegram.' : '⚠️ Webhook is NOT set! Click "Activate Interactive Telegram AI Bot" to register it.');
-      ui.alert('Telegram Webhook Info', statusText, ui.ButtonSet.OK);
-    } else {
-      ui.alert('Telegram Error: ' + res.getContentText());
-    }
-  } catch(e) {
-    ui.alert('Diagnostic Fetch Error: ' + e.message);
-  }
-}
-
-/**
- * Handles stock, commodity, macro and radar questions with Gemini 1.5 Flash
- */
-
-function escapeHtml_(text) {
-  if (!text) return '';
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-/**
- * Real-Time Yahoo Finance & Market Quote Engine:
- * Fetches CMP, Day Change %, Day High and Low for any recognized stock or index in < 250ms.
- */
-function fetchLiveYahooFinanceQuote_(query) {
-  try {
-    const qClean = String(query).replace(/['’]s\b/gi, '');
-    const qLower = qClean.toLowerCase();
-    let symbol = '';
-
-    // 1. Comprehensive Alias Rules for Indian Markets (62 Deep-Dives + Indices + Major Stocks)
-    const aliasRules = [
-      { patterns: ['sbi life insurance', 'sbi life'], sym: 'SBILIFE.NS' },
-      { patterns: ['hdfc life insurance', 'hdfc life'], sym: 'HDFCLIFE.NS' },
-      { patterns: ['icici prudential life', 'icici pru life', 'icicipruli'], sym: 'ICICIPRULI.NS' },
-      { patterns: ['icici lombard', 'icicigi'], sym: 'ICICIGI.NS' },
-      { patterns: ['bajaj finserv', 'bajfinsv'], sym: 'BAJAJFINSV.NS' },
-      { patterns: ['bajaj finance', 'bajfinance'], sym: 'BAJFINANCE.NS' },
-      { patterns: ['bajaj auto'], sym: 'BAJAJ-AUTO.NS' },
-      { patterns: ['tata motors', 'tatamotors'], sym: 'TATAMOTORS.NS' },
-      { patterns: ['tata power', 'tatapower'], sym: 'TATAPOWER.NS' },
-      { patterns: ['tata steel', 'tatasteel'], sym: 'TATASTEEL.NS' },
-      { patterns: ['tata consumer products', 'tata consumer', 'tataconsum'], sym: 'TATACONSUM.NS' },
-      { patterns: ['tata consultancy services', 'tata consultancy', 'tcs'], sym: 'TCS.NS' },
-      { patterns: ['tata elxsi'], sym: 'TATAELXSI.NS' },
-      { patterns: ['tata chemical', 'tatachem'], sym: 'TATACHEM.NS' },
-      { patterns: ['reliance industries', 'reliance', 'ril'], sym: 'RELIANCE.NS' },
-      { patterns: ['infosys', 'infy'], sym: 'INFY.NS' },
-      { patterns: ['hdfc bank', 'hdfc'], sym: 'HDFCBANK.NS' },
-      { patterns: ['icici bank', 'icici'], sym: 'ICICIBANK.NS' },
-      { patterns: ['state bank of india', 'sbin', 'sbi'], sym: 'SBIN.NS' },
-      { patterns: ['axis bank', 'axis'], sym: 'AXISBANK.NS' },
-      { patterns: ['kotak mahindra bank', 'kotak bank', 'kotak'], sym: 'KOTAKBANK.NS' },
-      { patterns: ['bharti airtel', 'airtel', 'bharti'], sym: 'BHARTIARTL.NS' },
-      { patterns: ['itc'], sym: 'ITC.NS' },
-      { patterns: ['hindustan unilever', 'hul'], sym: 'HINDUNILVR.NS' },
-      { patterns: ['larsen & toubro', 'larsen and toubro', 'l&t', 'lt', 'larson'], sym: 'LT.NS' },
-      { patterns: ['maruti suzuki', 'maruti'], sym: 'MARUTI.NS' },
-      { patterns: ['mahindra & mahindra', 'mahindra and mahindra', 'm&m'], sym: 'M&M.NS' },
-      { patterns: ['sun pharma', 'sun pharmaceutical'], sym: 'SUNPHARMA.NS' },
-      { patterns: ['dr. reddy', "dr reddy's", 'dr reddy', 'drreddy'], sym: 'DRREDDY.NS' },
-      { patterns: ['cipla'], sym: 'CIPLA.NS' },
-      { patterns: ["divi's laboratories", "divi laboratories", "divis laboratories", "divis lab", "divis", "divi"], sym: 'DIVISLAB.NS' },
-      { patterns: ['jsw steel', 'jswsteel'], sym: 'JSWSTEEL.NS' },
-      { patterns: ['hindalco industries', 'hindalco'], sym: 'HINDALCO.NS' },
-      { patterns: ['coal india', 'coalindia', 'cil'], sym: 'COALINDIA.NS' },
-      { patterns: ['ntpc'], sym: 'NTPC.NS' },
-      { patterns: ['power grid corporation', 'power grid', 'powergrid'], sym: 'POWERGRID.NS' },
-      { patterns: ['oil and natural gas corporation', 'oil and natural gas', 'ongc'], sym: 'ONGC.NS' },
-      { patterns: ['adani enterprises', 'adanient'], sym: 'ADANIENT.NS' },
-      { patterns: ['adani ports', 'adani port', 'adaniports', 'adanimports'], sym: 'ADANIPORTS.NS' },
-      { patterns: ['ultratech cement', 'ultratech'], sym: 'ULTRACEMCO.NS' },
-      { patterns: ['grasim industries', 'grasim'], sym: 'GRASIM.NS' },
-      { patterns: ['asian paints', 'asian paint'], sym: 'ASIANPAINT.NS' },
-      { patterns: ['titan company', 'titan'], sym: 'TITAN.NS' },
-      { patterns: ['nestle india', 'nestle'], sym: 'NESTLEIND.NS' },
-      { patterns: ['britannia industries', 'britannia'], sym: 'BRITANNIA.NS' },
-      { patterns: ['hcl technologies', 'hcl tech', 'hcltech'], sym: 'HCLTECH.NS' },
-      { patterns: ['wipro'], sym: 'WIPRO.NS' },
-      { patterns: ['tech mahindra', 'techm'], sym: 'TECHM.NS' },
-      { patterns: ['eicher motors', 'eicher'], sym: 'EICHERMOT.NS' },
-      { patterns: ['hero motocorp', 'heromotoco', 'hero moto'], sym: 'HEROMOTOCO.NS' },
-      { patterns: ['tvs motor', 'tvsmotor'], sym: 'TVSMOTOR.NS' },
-      { patterns: ['eternal', 'zomato'], sym: 'ZOMATO.NS' },
-      { patterns: ['one97 communications', 'one97', 'paytm'], sym: 'PAYTM.NS' },
-      { patterns: ['trent'], sym: 'TRENT.NS' },
-      { patterns: ['avenue supermarts', 'avenue supermart', 'dmart'], sym: 'DMART.NS' },
-      { patterns: ['hindustan aeronautics', 'hal'], sym: 'HAL.NS' },
-      { patterns: ['bharat electronics', 'bel'], sym: 'BEL.NS' },
-      { patterns: ['mazagon dock shipbuilders', 'mazagon dock', 'mazdock'], sym: 'MAZDOCK.NS' },
-      { patterns: ['irctc'], sym: 'IRCTC.NS' },
-      { patterns: ['indian railway finance corporation', 'indian railway finance', 'irfc'], sym: 'IRFC.NS' },
-      { patterns: ['rail vikas nigam', 'rvnl'], sym: 'RVNL.NS' },
-      { patterns: ['indian hotels company', 'indian hotels', 'ihcl'], sym: 'INDHOTEL.NS' },
-      { patterns: ['dlf'], sym: 'DLF.NS' },
-      { patterns: ['godrej properties', 'godrej prop'], sym: 'GODREJPROP.NS' },
-      { patterns: ['apollo hospitals', 'apollo hosp'], sym: 'APOLLOHOSP.NS' },
-      { patterns: ['life insurance corporation', 'lic of india', 'lici', 'lic'], sym: 'LICI.NS' },
-      { patterns: ['oil india'], sym: 'OIL.NS' },
-      { patterns: ['pnb'], sym: 'PNB.NS' },
-      { patterns: ['bhel'], sym: 'BHEL.NS' },
-      { patterns: ['ncc'], sym: 'NCC.NS' },
-      { patterns: ['sail'], sym: 'SAIL.NS' },
-      { patterns: ['vedl', 'vedanta'], sym: 'VEDL.NS' },
-      { patterns: ['nifty 50', 'nifty50', 'gift nifty', 'sgx nifty', 'nifty'], sym: '^NSEI' },
-      { patterns: ['bank nifty', 'banknifty'], sym: '^NSEBANK' },
-      { patterns: ['sensex'], sym: '^BSESN' },
-      { patterns: ['goldbees', 'gold', 'sona'], sym: 'GOLDBEES.NS' },
-      { patterns: ['silverbees', 'silver', 'chandi'], sym: 'SILVERBEES.NS' }
-    ];
-
-    for (let r = 0; r < aliasRules.length; r++) {
-      const rule = aliasRules[r];
-      let matchedRule = false;
-      for (let p = 0; p < rule.patterns.length; p++) {
-        const pat = rule.patterns[p];
-        const escaped = pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const reg = new RegExp('(?:^|[^a-z0-9])' + escaped + '(?:$|[^a-z0-9])', 'i');
-        if (reg.test(qLower)) {
-          if (pat === 'gold' && qLower.indexOf('gold standard') >= 0) continue;
-          if (pat === 'oil india' || (pat !== 'oil' && qLower.indexOf('crude oil') === -1)) {
-            symbol = rule.sym;
-            matchedRule = true;
-            break;
-          }
-        }
-      }
-      if (matchedRule) break;
-    }
-
-    // 2. Scan query against comprehensive Known NSE Universe
-    if (!symbol) {
-      const knownSymbols = [
-        'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'SBIN', 'BHARTIARTL', 'ITC', 'KOTAKBANK', 'LT',
-        'AXISBANK', 'HINDUNILVR', 'BAJFINANCE', 'MARUTI', 'SUNPHARMA', 'TITAN', 'ADANIENT', 'ADANIPORTS',
-        'ULTRACEMCO', 'ASIANPAINT', 'COALINDIA', 'NTPC', 'ONGC', 'POWERGRID', 'TATASTEEL', 'JSWSTEEL', 'MM',
-        'M&M', 'TRENT', 'TATACHEM', 'TATAPOWER', 'TATAMOTORS', 'TATACONSUM', 'TECHM', 'WIPRO', 'HCLTECH', 'LTIM',
-        'BAJAJFINSV', 'BAJAJ-AUTO', 'EICHERMOT', 'HEROMOTOCO', 'DRREDDY', 'CIPLA', 'APOLLOHOSP', 'DIVISLAB',
-        'NESTLEIND', 'BRITANNIA', 'BPCL', 'IOC', 'GRASIM', 'BEL', 'SHREECEM', 'ADANIGREEN', 'ADANIPOWER', 'ATGL',
-        'AWL', 'HAL', 'BHEL', 'MAZDOCK', 'COCHINSHIP', 'GRSE', 'BDL', 'RVNL', 'IRFC', 'IRCON', 'RAILTEL', 'TITAGARH',
-        'JWL', 'RITES', 'BEML', 'CONCOR', 'PFC', 'RECLTD', 'IREDA', 'NHPC', 'SJVN', 'SUZLON', 'ZOMATO', 'PAYTM',
-        'JIOFIN', 'SWIGGY', 'NYKAA', 'POLICYBZR', 'NCC', 'NBCC', 'GMRINFRA', 'IRB', 'KNRCON', 'PNCINFRA',
-        'ASHOKLEY', 'TVSMOTOR', 'MOTHERSON', 'SONACOMS', 'EXIDEIND', 'AMARAJABAT', 'FEDERALBNK', 'IDFCFIRSTB',
-        'BANDHANBNK', 'AUBANK', 'BANKBARODA', 'CANBK', 'PNB', 'INDIANB', 'UNIONBANK', 'MAHABANK', 'UCOBANK',
-        'IOB', 'CENTRALBK', 'PERSISTENT', 'COFORGE', 'MPHASIS', 'LTTS', 'TATAELXSI', 'KPITTECH', 'CYIENT',
-        'DIXON', 'KAYNES', 'SYRMA', 'AMBER', 'CDSL', 'BSE', 'MCX', 'CAMS', 'ANGELONE', 'MOTILALOFS', 'DEEPAKNTR',
-        'SRF', 'NAVINFLUOR', 'FLUOROCHEM', 'PIDILITIND', 'ASTRAL', 'POLYCAB', 'KEI', 'HAVELLS', 'VOLTAS',
-        'BLUESTARCO', 'CROMPTON', 'CGPOWER', 'ABB', 'SIEMENS', 'CUMMINSIND', 'THERMAX', 'HINDZINC', 'NMDC',
-        'SAIL', 'NATIONALUM', 'JINDALSTEL', 'VEDL', 'PRESTIGE', 'DLF', 'GODREJPROP', 'OBEROIRLTY', 'BRIGADE',
-        'SOBHA', 'PHOENIXLTD', 'AUROPHARMA', 'LUPIN', 'ALKEM', 'TORNTPHARM', 'GLENMARK', 'BIOCON', 'GRANULES',
-        'ZYDUSLIFE', 'MANKIND', 'MAXHEALTH', 'FORTIS', 'MEDANTA', 'NH', 'METROPOLIS', 'LALPATHLAB', 'JUBLFOOD',
-        'DEVYANI', 'WESTLIFE', 'SAPPHIRE', 'VBL', 'VARUN', 'PAGEIND', 'KALYANKJIL', 'SENCO', 'ABFRL', 'DMART',
-        'AVENUE', 'BATAINDIA', 'RELAXO', 'CENTURYPLY', 'GREENPANEL', 'KAJARIACER', 'SUPREMEIND', 'FINPIPE',
-        'PRINCEPIPE', 'ESCORTS', 'BALKRISIND', 'MRF', 'APOLLOTYRE', 'CEATLTD', 'IRCTC', 'HUDCO', 'IDEA',
-        'YESBANK', 'ABCAPITAL', 'MUTHOOTFIN', 'MANAPPURAM', 'CHOLAFIN', 'SHRIRAMFIN', 'LICHSGFIN', 'LICI',
-        'SBICARD', 'SBILIFE', 'HDFCLIFE', 'ICICIPRULI', 'ICICIGI', 'GICRE', 'NIACL', 'INDHOTEL', 'HINDALCO',
-        'NIFTYBEES', 'BANKBEES', 'JUNIORBEES', 'MID150BEES', 'ITBEES', 'AUTOBEES', 'PHARMABEES', 'CPSEETF',
-        'INFRABEES', 'GOLDBEES', 'SILVERBEES', 'MON100', 'MAFANG', 'LIQUIDBEES'
-      ];
-      const englishStopWords = ['CAN', 'ALL', 'AT', 'FOR', 'IT', 'BE', 'DO', 'GO', 'IN', 'IS', 'ME', 'MY', 'NO', 'OR', 'SO', 'TO', 'UP', 'US'];
-      const rawWords = qClean.split(/[\s,?.!/:;()'"’]+/);
-      for (let i = 0; i < rawWords.length; i++) {
-        const cw = rawWords[i].toUpperCase().replace(/[^A-Z0-9&-]/g, '');
-        if (knownSymbols.indexOf(cw) >= 0 && englishStopWords.indexOf(cw) === -1) {
-          symbol = cw + '.NS';
-          break;
-        }
-      }
-    }
-
-    if (!symbol) return null;
-
-    const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(symbol) + '?interval=1d&range=1d';
-    const resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-    if (resp.getResponseCode() === 200) {
-      const json = JSON.parse(resp.getContentText());
-      if (json.chart && json.chart.result && json.chart.result[0] && json.chart.result[0].meta) {
-        const meta = json.chart.result[0].meta;
-        const cmp = meta.regularMarketPrice;
-        const prev = meta.chartPreviousClose || cmp;
-        const pct = prev > 0 ? (((cmp - prev) / prev) * 100).toFixed(2) : '0.00';
-        return {
-          symbol: symbol.replace('.NS', '').replace('^', ''),
-          price: cmp,
-          prevClose: prev,
-          changePct: (Number(pct) > 0 ? '+' : '') + pct + '%',
-          high: meta.regularMarketDayHigh || cmp,
-          low: meta.regularMarketDayLow || cmp
-        };
-      }
-    }
-  } catch(e) {
-    log_('WARN', 'fetchLiveYahooFinanceQuote_', e.message);
-  }
-  return null;
-}
-
-/**
- * Real-Time Market & News Catalyst Engine:
- * Fetches the latest live breaking headlines from Google News RSS for any stock, sector, or market event.
- * Operates in < 300ms using targeted keyword extraction.
- */
-function fetchLiveMarketNews_(query, targetSymbol) {
-  try {
-    let topic = targetSymbol ? targetSymbol.replace(/[^a-zA-Z0-9]/g, '') : '';
-    if (!topic || topic.length < 3 || topic.indexOf('BEES') >= 0) {
-      const stopWords = [
-        'aaaj', 'aaj', 'kyu', 'gira', 'girawat', 'and', 'mujhe', 'se', 'related', 'news', 'battao', 'batao',
-        'kya', 'hai', 'bada', 'badha', 'why', 'is', 'fall', 'falling', 'from', 'high', 'low', 'what', 'how',
-        'when', 'today', 'tell', 'me', 'about', 'the', 'ka', 'ki', 'ke', 'ko', 'mein', 'par', 'bhi', 'kuch'
-      ];
-      const words = String(query).toLowerCase().split(/\s+/).filter(w => stopWords.indexOf(w) === -1);
-      topic = words.join(' ');
-    }
-    const cleanTopic = (topic || query).replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
-    if (!cleanTopic) return '';
-    const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(cleanTopic + ' price market news India') + '&hl=en-IN&gl=IN&ceid=IN:en';
-    
-    const resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-
-    if (resp.getResponseCode() === 200) {
-      const xml = resp.getContentText();
-      const headlines = [];
-      const regex = /<title>(.*?)<\/title>/g;
-      let m;
-      while ((m = regex.exec(xml)) !== null && headlines.length < 5) {
-        let t = m[1].replace(/<!\[CDATA\[(.*?)\]\]>/g, '$1').trim();
-        if (t && t.indexOf('Google News') === -1) {
-          headlines.push('• ' + t);
-        }
-      }
-      if (headlines.length > 0) {
-        return headlines.join('\n');
-      }
-    }
-  } catch(e) {
-    log_('WARN', 'fetchLiveMarketNews_', e.message);
-  }
-  return '';
-}
-
-/**
- * Crisp & Direct Institutional Fallback Engine:
- * Generates an instant, to-the-point response with genuine fundamentals & catalysts without unwanted filler.
- */
-function buildInstitutionalFallbackAnalysis_(userQuery, liveNews, quote, fundamentals) {
-  let reply = '';
-  if (quote) {
-    reply += '📊 <b>#' + quote.symbol + '</b> (CMP: ₹' + quote.price + ' | ' + quote.changePct + ' | Day High: ₹' + quote.high + ' | Low: ₹' + quote.low + ')\n\n';
-  }
-
-  const qLower = String(userQuery).toLowerCase();
-  
-  // Specific financial diagnosis if asked why falling / result / concall
-  if (qLower.indexOf('why') >= 0 || qLower.indexOf('fall') >= 0 || qLower.indexOf('gira') >= 0 || qLower.indexOf('fail') >= 0 || qLower.indexOf('concall') >= 0 || qLower.indexOf('result') >= 0) {
-    reply += '📉 <b>Core Catalysts & Drivers:</b>\n';
-    if (fundamentals && fundamentals.debtToEquity > 1.2) {
-      reply += '• High Debt Pressure (D/E: ' + fundamentals.debtToEquity + ') and elevated interest servicing suppressing net margins.\n';
-    }
-    if (fundamentals && fundamentals.patGrowthYoY < 0) {
-      reply += '• Profit After Tax (PAT) contracted ' + fundamentals.patGrowthYoY + '% YoY indicating quarterly earnings pressure.\n';
-    }
-    if (liveNews) {
-      const topHeadlines = liveNews.split('\n').slice(0, 2).map(h => '• ' + h.replace(/^•\s*/, '')).join('\n');
-      reply += topHeadlines + '\n';
-    } else {
-      reply += '• Working capital extension and sectoral valuation de-rating observed.\n';
-    }
-    reply += '\n';
-  } else if (liveNews) {
-    const topHeadlines = liveNews.split('\n').slice(0, 2).map(h => '• ' + h.replace(/^•\s*/, '')).join('\n');
-    reply += '📰 <b>Recent Developments:</b>\n' + topHeadlines + '\n\n';
-  }
-  
-  if (fundamentals && (fundamentals.pe > 0 || fundamentals.roe !== 0 || fundamentals.debtToEquity > 0 || fundamentals.isLossMaking)) {
-    reply += '🏛️ <b>Key Fundamentals:</b>\n';
-    const peDisplay = (fundamentals.pe > 0) ? fundamentals.pe : (fundamentals.isLossMaking ? 'N/A (Loss-Making / Net Loss)' : 'N/A');
-    reply += '• P/E: ' + peDisplay + ' | P/B: ' + (fundamentals.pb || 'N/A') + ' | ROE: ' + fundamentals.roe + '%\n';
-    reply += '• Debt/Equity: ' + fundamentals.debtToEquity + ' | PAT Growth YoY: ' + (fundamentals.patGrowthYoY >= 0 ? '+' : '') + fundamentals.patGrowthYoY + '%\n';
-    reply += '• Promoter: ' + fundamentals.promoterHolding + '% | Institutional: ' + fundamentals.instHolding + '%\n\n';
-  }
-
-  if (quote) {
-    reply += '🎯 <b>Tactical Levels:</b> Immediate Support: ₹' + (quote.low * 0.985).toFixed(2) + ' | Resistance: ₹' + (quote.high * 1.015).toFixed(2);
-  }
-
-  if (!reply || !reply.trim()) {
-    reply = '📊 <b>Institutional Research Overview:</b>\n' +
-            '• Focus on balance sheet strength, return ratios (ROE > 15%), and sustainable cash flow generation.\n' +
-            '• Monitor quarterly margin trajectory and institutional accumulation near 200 SMA support levels.';
-  }
-
-  return reply.trim();
-}
-
-function handleInteractiveTelegramQuery_(chatId, query) {
-  const qLower = String(query).toLowerCase().trim();
-
-  // 1. Corporate Status & Delisted/Merged Stocks Accuracy Guard (Prevents Misinformation)
-  const delistedMap = [
-    { name: 'DHFL', pattern: /\bdhfl\b/i, reason: 'Delisted from NSE/BSE following IBC insolvency resolution and acquisition by Piramal Capital.' },
-    { name: 'JET AIRWAYS', pattern: /\b(jet\s*airways|jetairways)\b/i, reason: 'Trading suspended on exchanges; company under NCLT resolution proceedings.' },
-    { name: 'RCOM', pattern: /\brcom\b/i, reason: 'Delisted following IBC insolvency resolution and corporate liquidation proceedings.' },
-    { name: 'RELIANCE INFRA', pattern: /\brel.*infra\b/i, reason: 'Under debt restructuring and exchange surveillance restrictions.' },
-    { name: 'SREI INFRA', pattern: /\bsrei\b/i, reason: 'Delisted following RBI resolution and NCLT acquisition.' },
-    { name: 'IL&FS', pattern: /\bil&fs\b/i, reason: 'Delisted due to debt default and corporate liquidation.' },
-    { name: 'COX & KINGS', pattern: /\bcox.*kings\b/i, reason: 'Delisted following financial insolvency and liquidation.' },
-    { name: 'HDIL', pattern: /\bhdil\b/i, reason: 'Delisted following loan default and insolvency proceedings.' },
-    { name: 'HDFC LTD', pattern: /\bhdfc\s*(?:ltd|limited|merger|merging)\b/i, reason: 'HDFC Ltd merged into HDFC Bank (HDFCBANK.NS) in July 2023. Track #HDFCBANK for active trading.' },
-    { name: 'MINDTREE', pattern: /\bmindtree\b/i, reason: 'Mindtree merged with L&T Infotech to form LTIMindtree (LTIM.NS).' },
-    { name: 'HEXAWARE', pattern: /\bhexaware\b/i, reason: 'Delisted voluntarily by Baring Private Equity in 2020.' },
-    { name: 'ALLAHABAD BANK', pattern: /\b(allahabad\s*bank|albk)\b/i, reason: 'Merged into Indian Bank (INDIANB.NS).' },
-    { name: 'ANDHRA BANK', pattern: /\b(andhra\s*bank|andhrabank)\b/i, reason: 'Merged into Union Bank of India (UNIONBANK.NS).' },
-    { name: 'SYNDICATE BANK', pattern: /\b(syndicate\s*bank|syndibank)\b/i, reason: 'Merged into Canara Bank (CANBK.NS).' },
-    { name: 'DENA BANK', pattern: /\b(dena\s*bank|denabank)\b/i, reason: 'Merged into Bank of Baroda (BANKBARODA.NS).' },
-    { name: 'VIJAYA BANK', pattern: /\b(vijaya\s*bank|vijayabank)\b/i, reason: 'Merged into Bank of Baroda (BANKBARODA.NS).' },
-    { name: 'CORPORATION BANK', pattern: /\b(corporation\s*bank|corpbank)\b/i, reason: 'Merged into Union Bank of India (UNIONBANK.NS).' },
-    { name: 'ORIENTAL BANK', pattern: /\b(oriental\s*bank|orientbank)\b/i, reason: 'Merged into Punjab National Bank (PNB.NS).' }
-  ];
-
-  for (let d = 0; d < delistedMap.length; d++) {
-    const item = delistedMap[d];
-    if (item.pattern.test(qLower)) {
-      const notice = 
-        '⚠️ <b>CORPORATE STATUS NOTICE: #' + item.name + '</b>\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        '• <b>Factual Status:</b> ' + item.reason + '\n' +
-        '• <b>Guidance:</b> Active equity trading is discontinued on NSE/BSE. No live quote or fresh target can be generated.\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-        '⏰ ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss') + ' IST';
-      sendTelegramDirect_(chatId, notice);
-      return;
-    }
-  }
-
-  // 2. Fetch live quote from Yahoo Finance (< 250ms)
-  const quote = fetchLiveYahooFinanceQuote_(query);
-
-  // 3. Fetch live fundamentals if stock ticker found (< 300ms)
-  let fundamentals = null;
-  if (quote && quote.symbol) {
-    try {
-      fundamentals = fetchYahooFundamentals_(quote.symbol + '.NS');
-    } catch(fErr) {}
-  }
-
-  // 4. Fetch live breaking real-time news & catalysts from Google News RSS (< 300ms)
-  const liveNews = fetchLiveMarketNews_(query, quote ? quote.symbol : '');
-
-  // 5. Query Gemini AI with real-time price, fundamentals & breaking headlines context (or fallback engine)
-  let answer = '';
-  try {
-    answer = askGeminiAI_(query, liveNews, quote, fundamentals);
-  } catch(aErr) {
-    log_('WARN', 'handleInteractiveTelegramQuery_', 'Gemini call error: ' + aErr.message);
-  }
-  if (!answer || !String(answer).trim()) {
-    answer = buildInstitutionalFallbackAnalysis_(query, liveNews, quote, fundamentals);
-  }
-
-  // 6. Format reply cleanly with HTML formatting
-  answer = sanitizeHtmlForTelegram_(answer);
-
-  // Crisp, clean, direct reply — no unwanted headers or filler!
-  const reply = 
-    answer + '\n\n' +
-    '⏰ ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss') + ' IST';
-
-  sendTelegramDirect_(chatId, reply);
-}
-
-/**
- * Ensures Gemini responses conform to Telegram HTML parse_mode
- */
-function sanitizeHtmlForTelegram_(text) {
-  if (!text) return '';
-  // Convert markdown bold **word** to <b>word</b>
-  let sanitized = text.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
-  // Convert markdown italic *word* or _word_ to <i>word</i>
-  sanitized = sanitized.replace(/\*(.*?)\*/g, '<i>$1</i>');
-  sanitized = sanitized.replace(/_(.*?)_/g, '<i>$1</i>');
-  // Convert backticks `code` to <code>code</code>
-  sanitized = sanitized.replace(/`(.*?)`/g, '<code>$1</code>');
-  return sanitized;
-}
-
-/**
- * Fast-Path Gemini Query with Instant Single Fallback:
- * Execution is strictly capped at < 2.0 seconds to prevent Telegram 10s Webhook timeouts.
- */
-function askGeminiAI_(userQuery, liveNews, quote, fundamentals) {
-  const apiKey = getGeminiApiKey_();
-  if (!apiKey) {
-    return buildInstitutionalFallbackAnalysis_(userQuery, liveNews, quote, fundamentals);
-  }
-
-  const systemPrompt = 
-    "You are Advik AI, Chief Institutional Strategist for Indian Markets (NSE/BSE). " +
-    "The user asks an investment question regarding Indian equities, company fundamentals, balance sheet, quarterly results, order book, concall takeaways, FII/DII activities, or macro market sentiment.\n\n" +
-    "CORE MISSION: The user's goal is to make smart investment decisions to earn, without wasting ANY time on long reading. Give an ultra-sharp, precise, to-the-point institutional answer.\n\n" +
-    "MANDATORY FORMAT RULES:\n" +
-    "- EXACTLY 2 TO 4 BULLET POINTS TOTAL. No introductory pleasantries, no conclusion summary, no 4-pillar headings!\n" +
-    "- If asked WHY a stock is falling/rising: State the exact fundamental trigger (e.g. debt spike, EBITDA margin compression, order execution slowdown, concall guidance cut, or promoter pledge) in 2 crisp lines.\n" +
-    "- If asked about FUNDAMENTALS / BALANCE SHEET: State the P/E vs Industry, Debt/Equity, ROE %, and YoY Profit growth directly.\n" +
-    "- If asked for STOCK RECOMMENDATIONS / THEMES (e.g. solar, defense): List the top 2-3 companies with their core financial moat and 1 key metric in 1 line each.\n" +
-    "- If asked about FII/DII or MARKET SENTIMENT: Give the exact net buy/sell numbers and the primary driving macro force (DXY, crude, yields) in 2 lines.\n" +
-    "- Language: Clean Hinglish (natural mix of professional English & Hindi).\n" +
-    "- Formatting: HTML only (<b>, <i>, <code>). Never use markdown asterisks (**).\n" +
-    "- Strict Length Cap: UNDER 60-70 WORDS TOTAL.\n\n" +
-    "STRICT FACTUAL ACCURACY & ANTI-MISINFORMATION GUARDRAILS:\n" +
-    "- ZERO HALLUCINATION: Never invent, fabricate, or guess financial figures, order values, concall guidance, or earnings dates. If an exact metric is unverified or undisclosed, state 'Data unavailable / Not disclosed' explicitly.\n" +
-    "- NO SPECULATIVE PROMISES: Never promise guaranteed returns or quote speculative rumors. Always cite verifiable balance sheet metrics.\n" +
-    "- LOSS-MAKING ENTITIES: If a company has negative earnings / EPS, explicitly state that P/E is not applicable due to net loss.\n" +
-    "- COMPLIANCE & OBJECTIVITY: Provide institutional research insights for educational analysis only, never direct personal investment solicitation.";
-
-  let marketContext = '';
-  if (quote) {
-    marketContext += 'LIVE MARKET PRICE: ' + quote.symbol + ' CMP: ₹' + quote.price + ' (' + quote.changePct + '), Day High: ₹' + quote.high + ', Day Low: ₹' + quote.low + '\n';
-  }
-  if (fundamentals && (fundamentals.pe > 0 || fundamentals.roe > 0 || fundamentals.debtToEquity > 0)) {
-    marketContext += 'COMPANY FUNDAMENTALS & HEALTH: P/E: ' + fundamentals.pe + ', P/B: ' + fundamentals.pb + ', ROE: ' + fundamentals.roe + '%, Debt/Equity: ' + fundamentals.debtToEquity + ', PAT Growth YoY: ' + fundamentals.patGrowthYoY + '%, Profit Margin: ' + fundamentals.profitMargin + '%, Promoter: ' + fundamentals.promoterHolding + '%, Institutional: ' + fundamentals.instHolding + '%, Grade: ' + fundamentals.grade + '\n';
-  }
-  if (liveNews) {
-    marketContext += 'BREAKING NEWS & CATALYSTS:\n' + liveNews + '\n';
-  }
-
-  const fullPrompt = 
-    systemPrompt + "\n\n" +
-    (marketContext ? "--- REAL-TIME LIVE MARKET DATA, FUNDAMENTALS & HEADLINES ---\n" + marketContext + "-------------------------------------------\n\n" : "") +
-    "User Query: " + userQuery;
-
-  const payloadWithSearch = {
-    contents: [{
-      parts: [{ text: fullPrompt }]
-    }],
-    tools: [{
-      googleSearch: {}
-    }]
-  };
-  const payloadBasic = {
-    contents: [{
-      parts: [{ text: fullPrompt }]
-    }]
-  };
-
-  const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-flash-latest', 'gemini-1.5-pro'];
+function dispatchSwingTradeActiveAlert_(trade) {
+  if (!trade || !trade.symbol) return;
+  const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyyMMdd');
   const sp = PropertiesService.getScriptProperties();
-  const savedModel = sp.getProperty('WORKING_GEMINI_MODEL');
-  if (savedModel && candidateModels.indexOf(savedModel) >= 0) {
-    candidateModels.splice(candidateModels.indexOf(savedModel), 1);
-    candidateModels.unshift(savedModel);
-  }
+  const alertKey = 'SWING_ACT_' + todayStr + '_' + trade.symbol;
+  if (sp.getProperty(alertKey)) return;
 
-  for (let i = 0; i < candidateModels.length; i++) {
-    const model = candidateModels[i];
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
-    
-    // First attempt: with Google Search Grounding for live concalls & financial filings
-    try {
-      const resp = UrlFetchApp.fetch(url, {
-        method: 'post',
-        contentType: 'application/json',
-        headers: { 'x-goog-api-key': apiKey },
-        payload: JSON.stringify(payloadWithSearch),
-        muteHttpExceptions: true
-      });
-      const resCode = resp.getResponseCode();
-      if (resCode === 200) {
-        const json = JSON.parse(resp.getContentText());
-        if (json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts[0]) {
-          sp.setProperty('WORKING_GEMINI_MODEL', model);
-          return json.candidates[0].content.parts[0].text;
-        }
-      } else {
-        log_('WARN', 'askGeminiAI_', model + ' with tools HTTP ' + resCode + ': ' + resp.getContentText().slice(0, 100));
-      }
-    } catch(e) {}
+  const msg = 
+    '📈 <b>SWING TRADE ACTIVE</b> 📈\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '🎯 <b>Stock:</b> #' + trade.symbol + ' (' + trade.sector + ')\n' +
+    '🟢 <b>ACTION: BUY (DELIVERY / SWING)</b>\n' +
+    '📊 <b>Setup:</b> ' + trade.setupType + '\n' +
+    '⭐ <b>Signal:</b> ' + trade.signal + ' [Score: <b>' + trade.score + '/100</b>]\n' +
+    '💵 <b>Entry (CMP):</b> ₹' + round_(trade.entry, 2) + ' (Max Buy: ₹' + round_(trade.maxBuyPrice, 2) + ')\n' +
+    '🛑 <b>Stop Loss:</b> ₹' + round_(trade.sl, 2) + ' (Risk: ₹' + round_(trade.entry - trade.sl, 2) + ')\n' +
+    '🎯 <b>Target:</b> ₹' + round_(trade.target, 2) + ' (R:R: <b>' + trade.rr + '</b>)\n' +
+    '📦 <b>Planned Qty:</b> ' + trade.tradeQty + ' shares (Capital: ₹' + Number(trade.investedCap).toLocaleString('en-IN') + ')\n' +
+    '🛡️ <b>Max Trade Risk:</b> ₹' + Number(trade.tradeRiskAmt).toLocaleString('en-IN') + '\n' +
+    '⏳ <b>Target Horizon:</b> 10 to 15 Trading Days (Strict 15-Day Work Plan)\n' +
+    '💡 <b>Technical Thesis:</b> ' + trade.thesis + '\n' +
+    '⏰ <b>Date:</b> ' + Utilities.formatDate(new Date(), CFG.TZ, 'dd-MMM-yyyy HH:mm') + ' IST\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━━━━';
 
-    // Fallback attempt: direct prompt without tools payload
-    try {
-      const resp2 = UrlFetchApp.fetch(url, {
-        method: 'post',
-        contentType: 'application/json',
-        headers: { 'x-goog-api-key': apiKey },
-        payload: JSON.stringify(payloadBasic),
-        muteHttpExceptions: true
-      });
-      const resCode2 = resp2.getResponseCode();
-      if (resCode2 === 200) {
-        const json2 = JSON.parse(resp2.getContentText());
-        if (json2.candidates && json2.candidates[0] && json2.candidates[0].content && json2.candidates[0].content.parts[0]) {
-          sp.setProperty('WORKING_GEMINI_MODEL', model);
-          return json2.candidates[0].content.parts[0].text;
-        }
-      } else {
-        log_('WARN', 'askGeminiAI_', model + ' basic HTTP ' + resCode2 + ': ' + resp2.getContentText().slice(0, 100));
-      }
-    } catch(fetchErr) {
-      log_('WARN', 'askGeminiAI_', model + ' error: ' + fetchErr.message);
-    }
-  }
-
-  // Graceful fallback to real-time institutional rule engine if Gemini fails or is unreachable
-  return buildInstitutionalFallbackAnalysis_(userQuery, liveNews, quote, fundamentals);
-}
-
-function sendTelegramDirect_(chatId, htmlMessage) {
-  try {
-    const token = getTelegramToken_();
-    if (!token || !chatId) return false;
-    const url = 'https://api.telegram.org/bot' + token + '/sendMessage';
-    const payload = {
-      chat_id: String(chatId).trim(),
-      text: htmlMessage,
-      parse_mode: 'HTML',
-      disable_web_page_preview: true
-    };
-    let response = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true
-    });
-
-    // 🛡️ Bulletproof Fallback: If Telegram HTML parsing failed (HTTP 400), strip HTML and send as plain text!
-    if (response.getResponseCode() !== 200) {
-      log_('WARN', 'sendTelegramDirect_', 'Telegram HTML error (' + response.getResponseCode() + '): ' + response.getContentText() + '. Retrying as plain text.');
-      const plainText = htmlMessage.replace(/<[^>]*>/g, '');
-      delete payload.parse_mode;
-      payload.text = plainText;
-      response = UrlFetchApp.fetch(url, {
-        method: 'post',
-        contentType: 'application/json',
-        payload: JSON.stringify(payload),
-        muteHttpExceptions: true
-      });
-    }
-
-    return response.getResponseCode() === 200;
-  } catch(e) {
-    log_('ERROR', 'sendTelegramDirect_', e.message);
-    return false;
+  if (sendTelegramAlert_(msg)) {
+    sp.setProperty(alertKey, 'SENT');
   }
 }
 
 /**
- * One-Click Test for Gemini AI Key in Google Sheets Menu
+ * Dispatches an instant alert when a Swing trade closes (Target reached, Stop Loss hit, or 15-day time exit).
+ * Shows whether trade closed in profit or loss with net realized P&L and holding days.
  */
-function testGeminiConnection() {
-  const ui = SpreadsheetApp.getUi();
-  const apiKey = getGeminiApiKey_();
-  if (!apiKey) {
-    ui.alert('Gemini Key Missing', 'Please set your Gemini API key first using "🔑 Set Gemini AI API Key".', ui.ButtonSet.OK);
-    return;
+function dispatchSwingClosedAlert_(trade) {
+  if (!trade || !trade.symbol) return;
+  const pnlVal = Number(trade.realizedPnl || 0);
+  const pnlSign = pnlVal >= 0 ? '+' : '';
+  const rVal = Number(trade.realizedR || 0);
+  const rSign = rVal >= 0 ? '+' : '';
+  const isProfit = pnlVal > 0;
+  const isLoss = pnlVal < 0;
+  const outcomeLabel = String(trade.outcomeType || 'CLOSED').toUpperCase();
+
+  let header = '⚪ <b>SWING TRADE CLOSED (TIME EXIT)</b> ⚪';
+  let badge = '⚪ <b>[TIME EXIT / NEUTRAL]</b>';
+  if (isProfit || outcomeLabel.indexOf('TARGET') >= 0) {
+    header = '🟢 <b>SWING TRADE CLOSED (TARGET HIT / PROFIT)</b> 🟢';
+    badge = '🎯 <b>[PROFIT / GAIN]</b>';
+  } else if (isLoss || outcomeLabel.indexOf('STOP') >= 0 || outcomeLabel.indexOf('SL') >= 0) {
+    header = '🔴 <b>SWING TRADE CLOSED (STOP LOSS HIT)</b> 🔴';
+    badge = '🛑 <b>[LOSS / STOPPED]</b>';
   }
 
-  ui.toast('Connecting to Google Gemini API servers...', 'Testing Gemini AI', 5);
+  const msg = 
+    header + '\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '🎯 <b>Stock:</b> #' + trade.symbol + ' (' + (trade.sector || 'NSE') + ')\n' +
+    '📊 <b>Outcome:</b> ' + trade.outcomeType + ' ' + badge + '\n' +
+    '💵 <b>Entry:</b> ₹' + round_(trade.entry, 2) + ' ➔ <b>Exit:</b> ₹' + round_(trade.exitPrice, 2) + '\n' +
+    '⏳ <b>Holding Period:</b> ' + (trade.holdingDays || 1) + ' days\n' +
+    '📈 <b>Realized R:</b> ' + rSign + round_(rVal, 2) + 'R\n' +
+    '💰 <b>Net Realized P&L:</b> <b>' + pnlSign + '₹' + pnlVal.toLocaleString('en-IN') + '</b>\n' +
+    '📦 <b>Quantity:</b> ' + (trade.qty || 0) + ' shares\n' +
+    '⏰ <b>Outcome Date:</b> ' + (trade.outcomeDate || Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd')) + '\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━━━━';
 
-  const candidateModels = [
-    'gemini-2.0-flash',
-    'gemini-1.5-flash',
-    'gemini-1.5-flash-latest',
-    'gemini-2.5-flash',
-    'gemini-1.5-pro'
-  ];
-
-  let successModel = '';
-  let sampleOutput = '';
-  let errorLog = '';
-
-  for (let i = 0; i < candidateModels.length; i++) {
-    const model = candidateModels[i];
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + apiKey;
-    const payload = {
-      contents: [{
-        parts: [{ text: 'Reply in 5 words: Hello, connection is successful!' }]
-      }]
-    };
-
-    try {
-      const resp = UrlFetchApp.fetch(url, {
-        method: 'post',
-        contentType: 'application/json',
-        headers: { 
-          'x-goog-api-key': apiKey,
-          'X-goog-api-key': apiKey
-        },
-        payload: JSON.stringify(payload),
-        muteHttpExceptions: true
-      });
-
-      const resCode = resp.getResponseCode();
-      if (resCode === 200) {
-        const json = JSON.parse(resp.getContentText());
-        if (json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts[0]) {
-          successModel = model;
-          sampleOutput = json.candidates[0].content.parts[0].text.trim();
-          PropertiesService.getScriptProperties().setProperty('WORKING_GEMINI_MODEL', model);
-          break;
-        }
-      } else {
-        errorLog += '• ' + model + ' returned HTTP ' + resCode + ': ' + resp.getContentText().slice(0, 80) + '\n';
-      }
-    } catch(e) {
-      errorLog += '• ' + model + ' error: ' + e.message + '\n';
-    }
-  }
-
-  if (successModel) {
-    ui.alert(
-      '🎉 Gemini AI Connected Successfully!',
-      'Active Model: ' + successModel + '\n' +
-      'AI Response: "' + sampleOutput + '"\n\n' +
-      'Your Gemini API key is 100% active and working. Model ' + successModel + ' has been saved as your primary engine.',
-      ui.ButtonSet.OK
-    );
-  } else {
-    ui.alert(
-      '⚠️ Gemini Connection Failed',
-      'Google servers responded with errors:\n\n' + errorLog + '\n' +
-      'Please verify that your API key is from https://aistudio.google.com/app/apikey and that the Generative Language API is enabled.',
-      ui.ButtonSet.OK
-    );
-  }
+  sendTelegramAlert_(msg);
 }
 
 /**
- * Automatically syncs Telegram & Gemini credentials between SETTINGS sheet and ScriptProperties
+ * Automatically syncs Telegram credentials between SETTINGS sheet and ScriptProperties
  */
 function syncCredentialsToScriptProperties_() {
   try {
@@ -7292,32 +6168,32 @@ function syncCredentialsToScriptProperties_() {
       chatId = String(getSetting_('TELEGRAM_CHAT_ID', '')).trim();
       if (chatId) sp.setProperty('TELEGRAM_CHAT_ID', chatId);
     }
-    // 3. Sync Gemini API Key
-    let gemKey = sp.getProperty('GEMINI_API_KEY');
-    if (!gemKey) {
-      gemKey = String(getSetting_('GEMINI_API_KEY', '')).trim();
-      if (gemKey) sp.setProperty('GEMINI_API_KEY', gemKey);
+    // 3. Sync Telegram Alerts Enabled
+    let alertsEnabled = sp.getProperty('TELEGRAM_ALERTS_ENABLED');
+    if (!alertsEnabled) {
+      alertsEnabled = String(getSetting_('TELEGRAM_ALERTS_ENABLED', 'TRUE')).trim();
+      if (alertsEnabled) sp.setProperty('TELEGRAM_ALERTS_ENABLED', alertsEnabled);
     }
   } catch(e) {}
 }
 
 /**
- * Public 1-Click Sync for UI and Editor Run: Locks all credentials into cloud storage
+ * Public 1-Click Sync for UI and Editor Run: Locks Telegram credentials into cloud storage
  */
 function syncCredentialsToCloud() {
   syncCredentialsToScriptProperties_();
   const sp = PropertiesService.getScriptProperties();
   const token = sp.getProperty('TELEGRAM_BOT_TOKEN');
   const chatId = sp.getProperty('TELEGRAM_CHAT_ID');
-  const gemKey = sp.getProperty('GEMINI_API_KEY');
+  const enabled = sp.getProperty('TELEGRAM_ALERTS_ENABLED') || 'TRUE';
   
   if (SpreadsheetApp.getActive()) {
     SpreadsheetApp.getUi().alert(
-      '⚡ Cloud Credentials Synchronized',
+      '⚡ Telegram Credentials Synchronized',
       '• Telegram Bot Token: ' + (token ? '✅ ACTIVE (' + token.slice(0, 8) + '...)' : '❌ MISSING (Set in SETTINGS sheet)') + '\n' +
-      '• Telegram Chat ID: ' + (chatId ? '✅ ACTIVE (' + chatId + ')' : '❌ MISSING (Set in SETTINGS sheet)') + '\n' +
-      '• Gemini AI API Key: ' + (gemKey ? '✅ ACTIVE (' + gemKey.slice(0, 8) + '...)' : '❌ MISSING (Set in SETTINGS sheet)') + '\n\n' +
-      'All credentials are now locked permanently in Google Cloud Properties. Webhook will operate at maximum speed without opening spreadsheet.',
+      '• Telegram Chat/Channel ID: ' + (chatId ? '✅ ACTIVE (' + chatId + ')' : '❌ MISSING (Set in SETTINGS sheet)') + '\n' +
+      '• Alerts Enabled: ' + (enabled === 'TRUE' ? '🟢 YES' : '🔴 NO') + '\n\n' +
+      'All credentials are locked in Google Cloud Script Properties. Real-time one-way trade alerts are active!',
       SpreadsheetApp.getUi().ButtonSet.OK
     );
   }
