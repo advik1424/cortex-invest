@@ -2732,7 +2732,17 @@ function startScan_(mode) {
     const props = PropertiesService.getScriptProperties();
     const existingMode = props.getProperty('SCAN_MODE');
     if (existingMode) {
-      throw new Error('A ' + existingMode + ' scan is already in progress.');
+      const startedIso = props.getProperty('SCAN_STARTED');
+      const ageMs = startedIso ? (Date.now() - new Date(startedIso).getTime()) : Infinity;
+      const hasPendingBatch = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'processScanBatch');
+      const isStale = !startedIso || isNaN(ageMs) || (ageMs > 15 * 60 * 1000) || (!hasPendingBatch && ageMs > 4 * 60 * 1000);
+      if (isStale) {
+        log_('WARN', 'startScan_', 'Auto-clearing stale ' + existingMode + ' scan lock (age: ' + Math.round(ageMs / 1000) + 's).');
+        stopScanTriggers_();
+        clearScanProperties_();
+      } else {
+        throw new Error('A ' + existingMode + ' scan is already in progress. Click "⏹️ Stop Active Scan" in menu to reset.');
+      }
     }
 
     stopScanTriggers_();
@@ -2836,13 +2846,16 @@ function processScanBatch() {
       scheduleNextBatch_();
     } else {
       stopScanTriggers_();
-      if (mode === 'WEEKLY') {
-        finalizeWeeklyScan_();
-      } else {
-        finalizeDailyScan_();
+      try {
+        if (mode === 'WEEKLY') {
+          finalizeWeeklyScan_();
+        } else {
+          finalizeDailyScan_();
+        }
+        notifyUser_(mode + ' scan finished successfully!', 'Scan Completed');
+      } finally {
+        clearScanProperties_();
       }
-      clearScanProperties_();
-      notifyUser_(mode + ' scan finished successfully!', 'Scan Completed');
     }
   } catch(e) {
     log_('ERROR', 'processScanBatch', e.message);
