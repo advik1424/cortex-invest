@@ -284,6 +284,7 @@ function onOpen() {
     .addSeparator()
     .addSubMenu(SpreadsheetApp.getUi().createMenu('⚡ INTRADAY TRADING ENGINE (Live)')
       .addItem('▶️ Run Live Intraday Scan (ORB + VWAP Reversal)', 'runManualIntradayScan')
+      .addItem('🎯 Filter Intraday Watchlist Now (Dynamic Criteria — No Fixed Count)', 'runBuildDynamicIntradayWatchlist')
       .addItem('🔄 Refresh Intraday Dashboard', 'refreshIntradayDashboard')
       .addItem('⏰ Start Live Auto-Scan (Every 15 Mins in Market Hours)', 'installIntradayMarketTrigger')
       .addItem('🛑 Stop Live Intraday Auto-Scanner', 'removeIntradayMarketTrigger'))
@@ -505,86 +506,16 @@ function startIntradayScan(isManual = false) {
     } else {
       notifyUser_('Scanning liquid leaders for 100% Confirmed Institutional Intraday Setups (09:30 - 14:30 IST)...', 'Intraday Scan');
     }
-    const universe = getUniverse_();
-
-    // Dynamic Daily Intraday Pool (Up to 120 Stocks):
-    // 1. Today's hot Theme Leaders, Volume Buzzers & Most Active stocks from DASHBOARD (changes dynamically every day!)
-    // 2. Active stocks from LT_DASHBOARD
-    // 3. Top 50 core Liquid Nifty / F&O Leaders
-    // 4. Daily rotating slice from STOCK_UNIVERSE (using day-of-year offset) so remaining liquid stocks rotate daily!
-    const dynamicSymbols = [];
-    try {
-      const dashSh = sheet_('DASHBOARD');
-      if (dashSh.getLastRow() >= 6) {
-        const dashVals = dashSh.getRange(6, 2, dashSh.getLastRow() - 5, 1).getValues();
-        dashVals.forEach(r => {
-          const s = String(r[0] || '').trim().toUpperCase();
-          if (s && s.indexOf('NO ') === -1) dynamicSymbols.push(s);
-        });
-      }
-    } catch(e) {}
-    try {
-      const ltSh = sheet_('LT_DASHBOARD');
-      if (ltSh.getLastRow() >= 6) {
-        const ltVals = ltSh.getRange(6, 2, ltSh.getLastRow() - 5, 1).getValues();
-        ltVals.forEach(r => {
-          const s = String(r[0] || '').trim().toUpperCase();
-          if (s) dynamicSymbols.push(s);
-        });
-      }
-    } catch(e) {}
-
-    const priorityLiquid = [
-      'RELIANCE', 'TCS', 'HDFCBANK', 'ICICIBANK', 'INFY', 'BHARTIARTL', 'ITC', 'LT', 'SBIN', 'HINDUNILVR',
-      'BAJFINANCE', 'KOTAKBANK', 'MARUTI', 'AXISBANK', 'SUNPHARMA', 'NTPC', 'POWERGRID', 'TATAMOTORS', 'ULTRACEMCO',
-      'M&M', 'TATASTEEL', 'COALINDIA', 'HAL', 'BEL', 'BAJAJ-AUTO', 'TITAN', 'CHOLAFIN', 'HDFCLIFE', 'DIVISLAB', 'TRENT',
-      'ASIANPAINT', 'POLYCAB', 'MAXHEALTH', 'ABB', 'SIEMENS', 'BSE', 'CDSL', 'MCX', 'ADANIPORTS', 'ADANIENT',
-      'VBL', 'CIPLA', 'DRREDDY', 'APOLLOHOSP', 'PNB', 'BANKINDIA', 'CANBK', 'AUBANK', 'ABCAPITAL', '360ONE'
-    ];
-
-    const universeMap = {};
-    (universe || []).forEach(u => {
-      if (u && u.symbol) universeMap[String(u.symbol).trim().toUpperCase()] = u;
-    });
-
-    const seenPool = new Set();
-    const candidatePool = [];
-    const maxIntradayPool = 120;
-
-    const addSymbolToPool = (sym) => {
-      if (!sym || seenPool.has(sym) || candidatePool.length >= maxIntradayPool) return;
-      seenPool.add(sym);
-      if (universeMap[sym]) {
-        candidatePool.push(universeMap[sym]);
-      } else {
-        candidatePool.push({
-          symbol: sym,
-          company: sym + ' Ltd',
-          sector: 'Liquid Leader',
-          yahooTicker: defaultYahooTicker_(sym, 'NSE')
-        });
-      }
-    };
-
-    // Priority 1: Dynamic daily hot stocks (Theme Leaders & Volume Buzzers)
-    dynamicSymbols.forEach(addSymbolToPool);
-    // Priority 2: Core Liquid Nifty / F&O Leaders
-    priorityLiquid.forEach(addSymbolToPool);
-
-    // Priority 3: Daily rotating slice from Nifty 500 STOCK_UNIVERSE
-    if (universe && universe.length) {
-      const dayOfYear = Number(Utilities.formatDate(new Date(), CFG.TZ, 'D')) || 1;
-      const startOffset = (dayOfYear * 40) % universe.length;
-      for (let i = 0; i < universe.length && candidatePool.length < maxIntradayPool; i++) {
-        const idx = (startOffset + i) % universe.length;
-        const u = universe[idx];
-        const sym = String(u.symbol || '').trim().toUpperCase();
-        if (sym && !seenPool.has(sym)) {
-          seenPool.add(sym);
-          candidatePool.push(u);
-        }
-      }
+    // Pure Criteria-Based Dynamic Intraday Watchlist (NO hardcoded list, NO fixed stock count!):
+    // Built nightly at 08:15 PM IST (and after 05:50 PM 500-stock scan) strictly from stocks passing
+    // intraday liquidity, volatility (ATR%), and active catalyst criteria.
+    // Could be 5 stocks on a quiet day or 50+ stocks on a high-momentum day!
+    let watchlistRes = getDynamicIntradayWatchlist_();
+    if (!watchlistRes || !watchlistRes.stocks || !watchlistRes.stocks.length) {
+      watchlistRes = buildDynamicIntradayWatchlist(true);
     }
+    const candidatePool = watchlistRes.stocks || [];
+    const watchlistMeta = watchlistRes.meta || { count: candidatePool.length, filteredAt: 'Auto' };
 
         // 0. Live Nifty 50 Market Wind Radar (^NSEI)
     let niftyStatus = {
@@ -1019,14 +950,178 @@ function startIntradayScan(isManual = false) {
     logIntradaySetupsToBacktest_(topIntraday);
     const alertStatusMap = dispatchIntradayAlerts_(intradayCandidates, manualRun) || {};
     const todayFoundTrades = updateTodayIntradayFound_(intradayCandidates, alertStatusMap);
-    writeIntradayDashboard_(topIntraday, todayFoundTrades, niftyStatus);
+    writeIntradayDashboard_(topIntraday, todayFoundTrades, niftyStatus, watchlistMeta);
     try { auditIntradayBacktest(); } catch(e) {} // Auto-audits open intraday trades & sends CLOSED alerts with P&L
     try { monitorPortfolioSentinel_(); } catch(e) {}
-    notifyUser_('Intraday Radar updated! Live: ' + topIntraday.length + ' | Today Found: ' + todayFoundTrades.length + ' trade(s).', 'Intraday Complete');
+    notifyUser_('Intraday Radar updated! Scanned ' + candidatePool.length + ' dynamic stocks | Live: ' + topIntraday.length + ' | Today Found: ' + todayFoundTrades.length, 'Intraday Complete');
   } catch(err) {
     log_('ERROR', 'startIntradayScan', err.message);
     notifyUser_('Scan completed with partial results: ' + err.message, 'Intraday Scan');
   }
+}
+
+/**
+ * Pure Criteria-Based Nightly / Post-Market Intraday Watchlist Builder (NO hardcoded list, NO fixed count!)
+ * Evaluates all 500+ NSE stocks and keeps ONLY those matching strict intraday eligibility:
+ * 1. Price ₹50 - ₹4,000 & Liquidity (Avg Turnover >= ₹5 Crore)
+ * 2. Intraday Volatility Range (ATR14 / Close >= 1.2%)
+ * 3. Active Catalyst: Volume Surge >= 1.30x OR Active Breakout/Pullback Setup OR Near 52W High OR Breakdown Short Momentum
+ */
+function buildDynamicIntradayWatchlist(silent = false) {
+  const universe = getUniverse_();
+  const universeMap = {};
+  (universe || []).forEach(u => {
+    if (u && u.symbol) universeMap[String(u.symbol).trim().toUpperCase()] = u;
+  });
+
+  const qualified = [];
+  const seen = new Set();
+  const minTurnover = CFG.MIN_AVG_TURNOVER_INTRADAY || 50000000;
+  const minPrice = CFG.INTRADAY_MIN_PRICE || 50;
+  const maxPrice = CFG.INTRADAY_MAX_PRICE || 4000;
+
+  const evaluateCandidate = (sym, company, sector, yt, close, turnover, atr, volRatio, ema21, rsi14, high52w, setupType) => {
+    if (!sym || seen.has(sym)) return;
+    if (!(close >= minPrice && close <= maxPrice)) return;
+    if (!(turnover >= minTurnover)) return;
+    const atrPct = close > 0 ? (atr / close) * 100 : 0;
+    if (atrPct < 1.2) return; // Must have >= 1.2% daily movement range for intraday 1.5R-2.5R targets
+
+    const isVolCatalyst = volRatio >= 1.30;
+    const isSetupCatalyst = Boolean(setupType && setupType !== 'NONE' && setupType !== 'WATCH');
+    const isNearHighBreak = high52w > 0 && close >= high52w * 0.97 && rsi14 >= 55;
+    const isShortMomentum = ema21 > 0 && close < ema21 && rsi14 <= 42 && volRatio >= 1.15;
+
+    if (isVolCatalyst || isSetupCatalyst || isNearHighBreak || isShortMomentum) {
+      seen.add(sym);
+      qualified.push({
+        symbol: sym,
+        company: company || (universeMap[sym] ? universeMap[sym].company : sym + ' Ltd'),
+        sector: sector || (universeMap[sym] ? universeMap[sym].sector : 'NSE'),
+        yahooTicker: yt || defaultYahooTicker_(sym, 'NSE'),
+        score: round_((volRatio * 10) + (atrPct * 5) + (isSetupCatalyst ? 15 : 0), 1)
+      });
+    }
+  };
+
+  // Source A: Use fresh 500-stock MARKET_DATA (populated by 5:50 PM scan) if available
+  const shMarket = sheet_('MARKET_DATA');
+  let usedMarketSheet = false;
+  if (shMarket.getLastRow() > 1) {
+    const mRows = shMarket.getRange(2, 1, shMarket.getLastRow() - 1, HEADERS.MARKET_DATA.length).getValues();
+    if (mRows.length >= 20) {
+      usedMarketSheet = true;
+      mRows.forEach(r => {
+        const sym = String(r[1] || '').trim().toUpperCase();
+        const yt = String(r[2] || '').trim();
+        const close = Number(r[4]) || 0;
+        const ema21 = Number(r[9]) || 0;
+        const rsi14 = Number(r[11]) || 50;
+        const atr = Number(r[12]) || 0;
+        const volRatio = Number(r[13]) || 0;
+        const turnover = Number(r[14]) || 0;
+        const high52w = Number(r[15]) || 0;
+        const setupType = String(r[17] || '').trim();
+        evaluateCandidate(sym, null, null, yt, close, turnover, atr, volRatio, ema21, rsi14, high52w, setupType);
+      });
+    }
+  }
+
+  // Source B: If MARKET_DATA wasn't populated yet, scan STOCK_UNIVERSE directly via Yahoo 1d bars
+  if (!usedMarketSheet && universe && universe.length) {
+    const batchSize = 25;
+    for (let b = 0; b < universe.length; b += batchSize) {
+      const chunk = universe.slice(b, b + batchSize);
+      const requests = chunk.map(x => ({
+        url: CFG.YAHOO_BASE + encodeURIComponent(x.yahooTicker) + '?interval=1d&range=3mo',
+        muteHttpExceptions: true,
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      }));
+      let responses = [];
+      try { responses = UrlFetchApp.fetchAll(requests); } catch(e) { continue; }
+
+      responses.forEach((resp, idx) => {
+        const x = chunk[idx];
+        if (!x || !resp || resp.getResponseCode() !== 200) return;
+        try {
+          const json = JSON.parse(resp.getContentText());
+          if (!json.chart || !json.chart.result || !json.chart.result[0]) return;
+          const q = json.chart.result[0].indicators.quote[0];
+          const closes = (q.close || []).filter(v => isFinite(v) && v > 0);
+          const highs = q.high || [];
+          const lows = q.low || [];
+          const vols = q.volume || [];
+          if (closes.length < 22) return;
+
+          const n = closes.length;
+          const close = closes[n - 1];
+          const avgVol20 = mean_(vols.slice(Math.max(0, n - 21), n - 1)) || 1;
+          const lastVol = Number(vols[n - 1]) || 0;
+          const volRatio = avgVol20 > 0 ? lastVol / avgVol20 : 0;
+          const turnover = close * avgVol20;
+
+          // ATR14 approximation & NR4 tight range check
+          const trs = [];
+          for (let i = Math.max(1, n - 14); i < n; i++) {
+            const h = Number(highs[i]) || close;
+            const l = Number(lows[i]) || close;
+            trs.push(Math.max(0, h - l));
+          }
+          const atr = mean_(trs);
+          const ema21 = ema_(closes, 21);
+          const rsi14 = rsi_(closes, 14);
+          const high52w = max_(closes);
+          const lastRange = (Number(highs[n - 1]) || close) - (Number(lows[n - 1]) || close);
+          const isTightRange = atr > 0 && lastRange > 0 && lastRange < atr * 0.72;
+          const setupType = isTightRange ? 'VOLATILITY CONTRACTION (NR)' : (close > ema21 && volRatio >= 1.25 ? 'MOMENTUM SURGE' : 'NONE');
+
+          evaluateCandidate(x.symbol, x.company, x.sector, x.yahooTicker, close, turnover, atr, volRatio, ema21, rsi14, high52w, setupType);
+        } catch(err) {}
+      });
+    }
+  }
+
+  // Sort purely by catalyst strength (no fixed cutoff / no artificial target count!)
+  qualified.sort((a, b) => b.score - a.score);
+
+  const meta = {
+    count: qualified.length,
+    dateStr: Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd'),
+    filteredAt: Utilities.formatDate(new Date(), CFG.TZ, 'dd-MMM HH:mm') + ' IST',
+    source: usedMarketSheet ? '500-Stock MARKET_DATA' : 'Live Universe 1D Filter'
+  };
+
+  try {
+    const sp = PropertiesService.getScriptProperties();
+    sp.setProperty('DYNAMIC_INTRADAY_WATCHLIST', JSON.stringify(qualified));
+    sp.setProperty('DYNAMIC_INTRADAY_META', JSON.stringify(meta));
+  } catch(e) {
+    log_('WARN', 'buildDynamicIntradayWatchlist', 'Storage error: ' + e.message);
+  }
+
+  if (!silent) {
+    notifyUser_('Dynamic Intraday Watchlist ready: ' + qualified.length + ' stock(s) qualified (no fixed count — criteria-filtered from ' + meta.source + ').', 'Watchlist Filtered');
+  }
+  log_('INFO', 'buildDynamicIntradayWatchlist', 'Filtered ' + qualified.length + ' dynamic intraday candidates (' + meta.source + ').');
+  return { stocks: qualified, meta: meta };
+}
+
+function getDynamicIntradayWatchlist_() {
+  try {
+    const sp = PropertiesService.getScriptProperties();
+    const raw = sp.getProperty('DYNAMIC_INTRADAY_WATCHLIST');
+    const rawMeta = sp.getProperty('DYNAMIC_INTRADAY_META');
+    if (!raw) return null;
+    const stocks = JSON.parse(raw);
+    const meta = rawMeta ? JSON.parse(rawMeta) : { count: stocks.length, filteredAt: 'Cached' };
+    return { stocks: Array.isArray(stocks) ? stocks : [], meta: meta };
+  } catch(e) {
+    return null;
+  }
+}
+
+function runBuildDynamicIntradayWatchlist() {
+  buildDynamicIntradayWatchlist(false);
 }
 
 function getTodayIntradayFound_() {
@@ -1239,7 +1334,7 @@ function renderTodayTradeFoundSection_(sh, todayFoundList) {
   }
 }
 
-function writeIntradayDashboard_(results, todayFoundList, niftyStatus) {
+function writeIntradayDashboard_(results, todayFoundList, niftyStatus, watchlistMeta) {
   setupIntradayDashboardLayout_();
   const sh = sheet_('INTRADAY_DASHBOARD');
 
@@ -1247,9 +1342,10 @@ function writeIntradayDashboard_(results, todayFoundList, niftyStatus) {
   const todaySentCount = todayList.filter(t => String(t.telegramStatus || '').indexOf('SENT') >= 0).length;
   sh.getRange('B3').setValue(todayList.length + ' Trade(s)');
   sh.getRange('D3').setValue(todaySentCount + ' Alert(s)');
-  if (niftyStatus && niftyStatus.label) {
-    sh.getRange('E3:W3').setValue('Nifty: ' + niftyStatus.label + ' | 📌 Rows 5–19 show Latest 15-Min Scan | Scroll to Row 21 ("TODAY TRADE FOUND") for all confirmed intraday trades discovered today.');
-  }
+  const wlCount = (watchlistMeta && watchlistMeta.count !== undefined) ? watchlistMeta.count : 'Dynamic';
+  const wlTime = (watchlistMeta && watchlistMeta.filteredAt) ? watchlistMeta.filteredAt : 'Night Filter';
+  const niftyText = (niftyStatus && niftyStatus.label) ? ('Nifty: ' + niftyStatus.label + ' | ') : '';
+  sh.getRange('E3:W3').setValue(niftyText + '🎯 Watchlist: ' + wlCount + ' Dynamic Stocks (Filtered ' + wlTime + ' — No Fixed Count) | Scroll to Row 21 ("TODAY TRADE FOUND") for today\'s cumulative trades.');
 
   if (!results || !results.length) {
     sh.getRange('A5:W5').merge()
@@ -3109,6 +3205,8 @@ function finalizeDailyScan_() {
   }
 
   writeDashboard_(rows, topSectors, benchInfo);
+  // Refresh dynamic criteria-based next-day Intraday Watchlist from 500-stock MARKET_DATA
+  try { buildDynamicIntradayWatchlist(true); } catch(e) {}
 }
 
 function writeDashboard_(dailyRows, topSectors, benchInfo) {
@@ -4298,6 +4396,7 @@ const ALL_AUTOMATED_TRIGGER_HANDLERS = [
   'scheduledPortfolioAudit',
   'scheduledWeeklySectorRadar',
   'scheduledEtfScan',
+  'scheduledNightIntradayScreener',
   'startIntradayScan',
   'scheduledIntradayScan',
   'scheduledIntradayEodAudit'
@@ -4363,6 +4462,14 @@ function installTriggers() {
     .nearMinute(50)
     .create();
 
+  // 7b. Nightly Criteria-Based Next-Day Intraday Watchlist Screener (08:15 PM IST)
+  ScriptApp.newTrigger('scheduledNightIntradayScreener')
+    .timeBased()
+    .everyDays(1)
+    .atHour(20)
+    .nearMinute(15)
+    .create();
+
   // 8. Weekend Sector Relative Rotation Radar (10:00 AM IST Saturday)
   ScriptApp.newTrigger('scheduledWeeklySectorRadar')
     .timeBased()
@@ -4387,8 +4494,9 @@ function installTriggers() {
     '• 05:00 PM (Weekdays): Universe & IPO Auto-Sync\n' +
     '• 05:15 PM (Weekdays): Portfolio Sentinel & Audit\n' +
     '• 05:50 PM (Weekdays): Daily Swing Scan + Telegram\n' +
+    '• 08:15 PM (Sun–Fri): Dynamic Criteria Intraday Watchlist Prep\n' +
     '• 10:00 AM (Sat): Sector Radar | 11:00 AM (Sun): Long-Term Value';
-  notifyUser_(msg, 'All 9 Triggers Active');
+  notifyUser_(msg, 'All 10 Triggers Active');
   log_('INFO', 'installTriggers', msg);
 }
 
@@ -4451,6 +4559,18 @@ function scheduledWeeklySectorRadar() {
   if (!isSaturday_()) return;
   log_('INFO', 'scheduledWeeklySectorRadar', 'Weekend Sector Radar started.');
   try { startWeeklyScan(); } catch(e) { log_('ERROR', 'scheduledWeeklySectorRadar', e.message); }
+}
+
+/**
+ * Runs at 08:15 PM IST (Sun-Thu nights) to filter tomorrow's Dynamic Intraday Watchlist
+ * strictly by quantitative criteria with NO fixed stock count or hardcoded stock list.
+ */
+function scheduledNightIntradayScreener() {
+  const d = Number(Utilities.formatDate(new Date(), CFG.TZ, 'u'));
+  // Run Sun-Thu nights (preparing Mon-Fri sessions)
+  if (d === 5 || d === 6) return;
+  log_('INFO', 'scheduledNightIntradayScreener', '08:15 PM Dynamic Intraday Watchlist filter started.');
+  try { buildDynamicIntradayWatchlist(true); } catch(e) { log_('ERROR', 'scheduledNightIntradayScreener', e.message); }
 }
 
 function isWeekday_() {
