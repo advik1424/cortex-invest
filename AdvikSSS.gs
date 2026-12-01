@@ -424,8 +424,18 @@ function setupIntradayDashboardLayout_() {
   sh.getRange('E2').setValue('Risk / Trade:').setFontWeight('bold');
   sh.getRange('F2').setValue('0.5% (Intraday)').setFontWeight('bold').setFontColor('#0D47A1');
   sh.getRange('G2').setValue('Execution Rules:').setFontWeight('bold');
-  sh.getRange('H2:W2').merge().setValue('Strict 09:30 - 14:30 IST Execution Window (15M Post-Open Wait) | 100% Institutional Confirmation | Vol >= 1.5x | Anti-Trap Wick Filter | Zero entries after 02:30 PM.')
+  sh.getRange('H2:W2').merge().setValue('Strict 09:30 - 14:30 IST Execution Window (15M Post-Open Wait) | 100% Institutional Confirmation | Vol >= 1.4x | Anti-Trap Wick Filter | Zero entries after 02:30 PM.')
     .setFontColor('#37474F').setFontStyle('italic');
+
+  const todayFound = getTodayIntradayFound_();
+  const todaySentCount = todayFound.filter(t => String(t.telegramStatus || '').indexOf('SENT') >= 0).length;
+  sh.getRange('A3').setValue('Today Found:').setFontWeight('bold').setBackground('#E8F5E9');
+  sh.getRange('B3').setValue(todayFound.length + ' Trade(s)').setFontWeight('bold').setFontColor('#0D47A1').setBackground('#E8F5E9');
+  sh.getRange('C3').setValue('Telegram Sent:').setFontWeight('bold').setBackground('#E8F5E9');
+  sh.getRange('D3').setValue(todaySentCount + ' Alert(s)').setFontWeight('bold').setFontColor('#1B5E20').setBackground('#E8F5E9');
+  sh.getRange('E3:W3').merge().setValue('📌 Rows 5–19 show Latest 15-Min Scan | Scroll to Row 21 ("TODAY TRADE FOUND") for all confirmed intraday trades discovered today.')
+    .setFontColor('#1B5E20').setFontWeight('bold').setBackground('#E8F5E9');
+  sh.setRowHeight(3, 24);
 
   sh.getRange(4, 1, 1, HEADERS.INTRADAY_DASHBOARD.length).setValues([HEADERS.INTRADAY_DASHBOARD]);
   sh.getRange(4, 1, 1, HEADERS.INTRADAY_DASHBOARD.length)
@@ -456,9 +466,11 @@ function setupIntradayDashboardLayout_() {
   sh.setColumnWidth(18, 125);// CPR Status
   sh.setColumnWidth(19, 100);// ORB 15M
   sh.setColumnWidth(20, 90); // 5M Vol Surge
-  sh.setColumnWidth(21, 120);// Candle Quality
-  sh.setColumnWidth(22, 340);// Action Advisory
-  sh.setColumnWidth(23, 90); // Timestamp
+  sh.setColumnWidth(21, 145);// Candle Quality / Telegram Status
+  sh.setColumnWidth(22, 340);// Action Advisory / Live Status
+  sh.setColumnWidth(23, 150);// Timestamp / Advisory
+
+  renderTodayTradeFoundSection_(sh, todayFound);
 }
 
 /**
@@ -490,22 +502,45 @@ function startIntradayScan(isManual = false) {
     }
     const universe = getUniverse_();
     
-    // Robust Liquid Pool: Use top 40 liquid stocks, or fallback to Nifty leaders if universe not synced
-    let candidatePool = [];
-    if (universe && universe.length >= 10) {
-      candidatePool = universe.slice(0, 40);
-    } else {
-      const defaultLiquid = [
-        'RELIANCE', 'TCS', 'HDFCBANK', 'ICICIBANK', 'INFY', 'BHARTIARTL', 'ITC', 'LT', 'SBIN', 'HINDUNILVR',
-        'BAJFINANCE', 'KOTAKBANK', 'MARUTI', 'AXISBANK', 'SUNPHARMA', 'NTPC', 'POWERGRID', 'TATAMOTORS', 'ULTRACEMCO',
-        'M&M', 'TATASTEEL', 'COALINDIA', 'HAL', 'BEL', 'BAJAJ-AUTO', 'TITAN', 'CHOLAFIN', 'HDFCLIFE', 'DIVISLAB', 'TRENT'
-      ];
-      candidatePool = defaultLiquid.map(sym => ({
-        symbol: sym,
-        company: sym + ' Ltd',
-        sector: 'Liquid Leader',
-        yahooTicker: defaultYahooTicker_(sym, 'NSE')
-      }));
+    // Robust Liquid Pool: Prioritize top liquid Nifty / MOAT leaders FIRST (instead of alphabetical 'A' stocks),
+    // then top up to 85 liquid NSE names from STOCK_UNIVERSE for broad intraday opportunity coverage.
+    const priorityLiquid = [
+      'RELIANCE', 'TCS', 'HDFCBANK', 'ICICIBANK', 'INFY', 'BHARTIARTL', 'ITC', 'LT', 'SBIN', 'HINDUNILVR',
+      'BAJFINANCE', 'KOTAKBANK', 'MARUTI', 'AXISBANK', 'SUNPHARMA', 'NTPC', 'POWERGRID', 'TATAMOTORS', 'ULTRACEMCO',
+      'M&M', 'TATASTEEL', 'COALINDIA', 'HAL', 'BEL', 'BAJAJ-AUTO', 'TITAN', 'CHOLAFIN', 'HDFCLIFE', 'DIVISLAB', 'TRENT',
+      'ASIANPAINT', 'POLYCAB', 'MAXHEALTH', 'ABB', 'SIEMENS', 'BSE', 'CDSL', 'MCX', 'ADANIPORTS', 'ADANIENT',
+      'VBL', 'CIPLA', 'DRREDDY', 'APOLLOHOSP', 'PNB', 'BANKINDIA', 'CANBK', 'AUBANK', 'ABCAPITAL', '360ONE'
+    ];
+    const universeMap = {};
+    (universe || []).forEach(u => {
+      if (u && u.symbol) universeMap[String(u.symbol).trim().toUpperCase()] = u;
+    });
+
+    const seenPool = new Set();
+    const candidatePool = [];
+    priorityLiquid.forEach(sym => {
+      if (seenPool.has(sym)) return;
+      seenPool.add(sym);
+      if (universeMap[sym]) {
+        candidatePool.push(universeMap[sym]);
+      } else {
+        candidatePool.push({
+          symbol: sym,
+          company: sym + ' Ltd',
+          sector: 'Liquid Leader',
+          yahooTicker: defaultYahooTicker_(sym, 'NSE')
+        });
+      }
+    });
+    if (universe && universe.length) {
+      for (let i = 0; i < universe.length && candidatePool.length < 85; i++) {
+        const u = universe[i];
+        const sym = String(u.symbol || '').trim().toUpperCase();
+        if (sym && !seenPool.has(sym)) {
+          seenPool.add(sym);
+          candidatePool.push(u);
+        }
+      }
     }
 
         // 0. Live Nifty 50 Market Wind Radar (^NSEI)
@@ -692,7 +727,11 @@ function startIntradayScan(isManual = false) {
           const orbRangePct = orbHigh > 0 ? round_((orbRange / orbHigh) * 100, 2) : 0;
 
           // 4. Candle Shape & Anti-Bull Trap Wick Filter
-          const lastBar = todayBars[last];
+          // If the newest 5m bar just started (<35% of avg volume), evaluate candle quality & volume on the last completed 5m bar
+          const avg5mVol = mean_(todayBars.slice(0, last).map(bar => bar.v)) || 1;
+          const liveBar = todayBars[last];
+          const isFormingNewBar = (last >= 4) && (liveBar.v < avg5mVol * 0.35);
+          const lastBar = isFormingNewBar ? todayBars[last - 1] : liveBar;
           const candleRange = lastBar.h - lastBar.l;
           const candleBodyTop = Math.max(lastBar.c, lastBar.o);
           const upperWick = lastBar.h - candleBodyTop;
@@ -704,8 +743,8 @@ function startIntradayScan(isManual = false) {
           const candleQualityStr = closingRangePct + '% Close' + (upperWickPct > 30 ? ' (⚠️ Wick ' + upperWickPct + '%)' : ' (Clean Bar)');
 
           // 5. Volume Surge
-          const avg5mVol = mean_(todayBars.slice(0, last).map(bar => bar.v)) || 1;
-          const recentVolRatio = round_(lastBar.v / avg5mVol, 2);
+          const effectiveVol = Math.max(liveBar.v, isFormingNewBar ? todayBars[last - 1].v : 0);
+          const recentVolRatio = round_(effectiveVol / avg5mVol, 2);
 
           // 6. Time of Day Windows
           const nowTime = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
@@ -922,35 +961,259 @@ function startIntradayScan(isManual = false) {
       });
     }
 
-    intradayCandidates.sort((a, b) => b.score - a.score);
+    // Sort actionable confirmed trades FIRST (highest score first), then AVOID/WATCH setups below
+    intradayCandidates.sort((a, b) => {
+      const aActionable = (String(a.signal).indexOf('AVOID') === -1 && String(a.signal).indexOf('WATCH') === -1) ? 1 : 0;
+      const bActionable = (String(b.signal).indexOf('AVOID') === -1 && String(b.signal).indexOf('WATCH') === -1) ? 1 : 0;
+      if (aActionable !== bActionable) return bActionable - aActionable;
+      return b.score - a.score;
+    });
     const topIntraday = intradayCandidates.slice(0, CFG.MAX_INTRADAY_STOCKS || 15);
 
-    writeIntradayDashboard_(topIntraday);
     logIntradaySetupsToBacktest_(topIntraday);
-    dispatchIntradayAlerts_(topIntraday, isManual);
+    const alertStatusMap = dispatchIntradayAlerts_(intradayCandidates, isManual) || {};
+    const todayFoundTrades = updateTodayIntradayFound_(intradayCandidates, alertStatusMap);
+    writeIntradayDashboard_(topIntraday, todayFoundTrades, niftyStatus);
     try { auditIntradayBacktest(); } catch(e) {} // Auto-audits open intraday trades & sends CLOSED alerts with P&L
-    monitorPortfolioSentinel_();
-    notifyUser_('Intraday Radar updated! Displaying ' + topIntraday.length + ' institutional setups.', 'Intraday Complete');
+    try { monitorPortfolioSentinel_(); } catch(e) {}
+    notifyUser_('Intraday Radar updated! Live: ' + topIntraday.length + ' | Today Found: ' + todayFoundTrades.length + ' trade(s).', 'Intraday Complete');
   } catch(err) {
     log_('ERROR', 'startIntradayScan', err.message);
     notifyUser_('Scan completed with partial results: ' + err.message, 'Intraday Scan');
   }
 }
 
+function getTodayIntradayFound_() {
+  try {
+    const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+    const sp = PropertiesService.getScriptProperties();
+    const raw = sp.getProperty('TODAY_INTRADAY_TRADES_' + todayStr);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch(e) {
+    return [];
+  }
+}
 
-function writeIntradayDashboard_(results) {
-  setupIntradayDashboardLayout_();
-  const sh = sheet_('INTRADAY_DASHBOARD');
-  if (!results || !results.length) {
-    sh.getRange('A5:W5').merge()
-      .setValue('No liquid stocks currently triggering high-probability CPR, ORB or VWAP intraday setups. Awaiting fresh institutional momentum.')
+function saveTodayIntradayFound_(list) {
+  try {
+    const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+    const sp = PropertiesService.getScriptProperties();
+    sp.setProperty('TODAY_INTRADAY_TRADES_' + todayStr, JSON.stringify(list || []));
+    // Clean up older day keys so ScriptProperties stays small
+    const allProps = sp.getProperties();
+    Object.keys(allProps).forEach(k => {
+      if (k.indexOf('TODAY_INTRADAY_TRADES_') === 0 && k !== 'TODAY_INTRADAY_TRADES_' + todayStr) {
+        sp.deleteProperty(k);
+      }
+    });
+  } catch(e) {}
+}
+
+function updateTodayIntradayFound_(candidates, alertStatusMap) {
+  const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const existing = getTodayIntradayFound_();
+  const seenKeys = new Set();
+  existing.forEach(item => {
+    const k = String(item.symbol || '').toUpperCase() + '_' + String(item.side || 'BUY').toUpperCase();
+    seenKeys.add(k);
+  });
+
+  if (candidates && candidates.length) {
+    candidates.forEach(c => {
+      const sig = String(c.signal || '');
+      const isAvoid = sig.indexOf('AVOID') >= 0 || sig.indexOf('WATCH') >= 0 ||
+        String(c.advisory || '').indexOf('REJECTED') >= 0 ||
+        String(c.advisory || '').indexOf('BLOCKED') >= 0;
+      if (isAvoid) return;
+
+      const side = String(c.setupType || '').indexOf('SELL') >= 0 || sig.indexOf('SELL') >= 0 ? 'SELL' : 'BUY';
+      const sym = String(c.symbol || '').trim().toUpperCase();
+      const key = sym + '_' + side;
+
+      const tgInfo = (alertStatusMap && alertStatusMap[sym]) ? alertStatusMap[sym] : null;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        existing.push({
+          date: todayStr,
+          foundTime: c.time || Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm:ss'),
+          symbol: sym,
+          company: c.company || sym,
+          sector: c.sector || 'NSE',
+          setupType: c.setupType,
+          signal: c.signal,
+          side: side,
+          score: c.score,
+          cmp: round_(c.cmp, 2),
+          triggerRange: c.triggerRange,
+          stopLoss: round_(c.stopLoss, 2),
+          target1: round_(c.target1, 2),
+          target2: round_(c.target2, 2),
+          rr: round_(c.rr, 2),
+          tradeQty: c.tradeQty,
+          investedMargin: c.investedMargin,
+          maxRisk: c.maxRisk,
+          vwap: round_(c.vwap, 2),
+          volRatio: c.volRatio,
+          telegramStatus: tgInfo || 'ℹ️ FOUND (PENDING/BELOW SCORE)',
+          liveStatus: '🟢 OPEN / ACTIVE',
+          advisory: c.advisory
+        });
+      } else if (tgInfo) {
+        // Update Telegram status if it changed from pending/failed to SENT
+        const idx = existing.findIndex(item => (String(item.symbol).toUpperCase() + '_' + String(item.side).toUpperCase()) === key);
+        if (idx >= 0 && String(existing[idx].telegramStatus).indexOf('SENT') === -1 && String(tgInfo).indexOf('SENT') >= 0) {
+          existing[idx].telegramStatus = tgInfo;
+        }
+      }
+    });
+  }
+
+  saveTodayIntradayFound_(existing);
+  return existing;
+}
+
+function renderTodayTradeFoundSection_(sh, todayFoundList) {
+  const list = todayFoundList || getTodayIntradayFound_();
+  const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const startBannerRow = 21;
+  const headerRow = 22;
+  const dataStartRow = 23;
+
+  // Clear old rows in Today Trade Found section safely (rows 21 to bottom)
+  const lastRow = Math.max(sh.getLastRow(), dataStartRow + 5);
+  if (lastRow >= startBannerRow) {
+    sh.getRange(startBannerRow, 1, lastRow - startBannerRow + 1, 23).clear();
+  }
+
+  sh.getRange(startBannerRow, 1, 1, 23).merge()
+    .setValue('📌 TODAY TRADE FOUND (' + todayStr + ') — ALL INTRADAY TRADES DISCOVERED TODAY (' + list.length + ' TRADE' + (list.length === 1 ? '' : 'S') + ')')
+    .setFontSize(12)
+    .setFontWeight('bold')
+    .setBackground('#0D47A1')
+    .setFontColor('#FFFFFF')
+    .setVerticalAlignment('middle');
+  sh.setRowHeight(startBannerRow, 30);
+
+  const todayHeaders = [
+    '#', 'Date', 'Found Time', 'Symbol', 'Company', 'Sector', 'Setup Type', 'Signal', 'Score',
+    'Entry CMP (₹)', 'Trigger Range (₹)', 'Stop Loss (₹)', 'Target 1 (1.5R ₹)', 'Target 2 (2.5R+ ₹)', 'Risk Reward',
+    'Intraday Qty', 'Invested Margin (₹)', 'Max Risk (₹)', 'VWAP (₹)', '5M Vol Surge',
+    'Telegram Status', 'Live Trade Status', 'Institutional Action Advisory'
+  ];
+  sh.getRange(headerRow, 1, 1, todayHeaders.length).setValues([todayHeaders])
+    .setFontWeight('bold')
+    .setBackground('#1565C0')
+    .setFontColor('#FFFFFF')
+    .setVerticalAlignment('middle');
+  sh.setRowHeight(headerRow, 26);
+
+  if (!list.length) {
+    sh.getRange(dataStartRow, 1, 1, 23).merge()
+      .setValue('⏳ No confirmed Intraday trades triggered yet today (' + todayStr + '). Auto-scanner checks every 15 mins (09:30 AM – 02:30 PM IST) and appends new trades here automatically.')
       .setFontStyle('italic')
       .setFontColor('#5F6368')
+      .setBackground('#F8F9FA')
       .setHorizontalAlignment('center');
     return;
   }
 
-  const rows = results.map((r, i) => [
+  const rows = list.map((t, idx) => [
+    idx + 1,
+    t.date || todayStr,
+    t.foundTime || '',
+    t.symbol,
+    t.company,
+    t.sector,
+    t.setupType,
+    t.signal,
+    t.score,
+    round_(t.cmp, 2),
+    t.triggerRange,
+    round_(t.stopLoss, 2),
+    round_(t.target1, 2),
+    round_(t.target2, 2),
+    round_(t.rr, 2),
+    t.tradeQty,
+    t.investedMargin,
+    t.maxRisk,
+    round_(t.vwap, 2),
+    t.volRatio,
+    t.telegramStatus || '✅ SENT',
+    t.liveStatus || '🟢 OPEN / ACTIVE',
+    t.advisory || ''
+  ]);
+
+  sh.getRange(dataStartRow, 1, rows.length, rows[0].length).setValues(rows);
+  sh.getRange(dataStartRow, 1, rows.length, 3).setHorizontalAlignment('center');
+  sh.getRange(dataStartRow, 4, rows.length, 1).setFontWeight('bold');
+  sh.getRange(dataStartRow, 7, rows.length, 2).setHorizontalAlignment('center').setFontWeight('bold');
+  sh.getRange(dataStartRow, 9, rows.length, 1).setNumberFormat('0.0').setHorizontalAlignment('center').setFontWeight('bold');
+  sh.getRange(dataStartRow, 10, rows.length, 1).setNumberFormat('"₹"#,##0.00').setFontWeight('bold');
+  sh.getRange(dataStartRow, 11, rows.length, 1).setHorizontalAlignment('center');
+  sh.getRange(dataStartRow, 12, rows.length, 3).setNumberFormat('"₹"#,##0.00');
+  sh.getRange(dataStartRow, 15, rows.length, 1).setNumberFormat('0.00').setHorizontalAlignment('center').setFontWeight('bold');
+  sh.getRange(dataStartRow, 16, rows.length, 1).setNumberFormat('#,##0').setHorizontalAlignment('center').setFontWeight('bold');
+  sh.getRange(dataStartRow, 17, rows.length, 2).setNumberFormat('"₹"#,##0');
+  sh.getRange(dataStartRow, 19, rows.length, 1).setNumberFormat('"₹"#,##0.00');
+  sh.getRange(dataStartRow, 20, rows.length, 3).setHorizontalAlignment('center').setFontWeight('bold');
+
+  for (let i = 0; i < rows.length; i++) {
+    const rIdx = dataStartRow + i;
+    const sigVal = String(rows[i][7]);
+    const sigCell = sh.getRange(rIdx, 8);
+    if (sigVal.indexOf('SELL') >= 0) {
+      sigCell.setBackground('#FFCDD2').setFontColor('#B71C1C');
+    } else {
+      sigCell.setBackground('#C8E6C9').setFontColor('#1B5E20');
+    }
+
+    const tgCell = sh.getRange(rIdx, 21);
+    const tgVal = String(rows[i][20]);
+    if (tgVal.indexOf('SENT') >= 0) {
+      tgCell.setBackground('#E8F5E9').setFontColor('#1B5E20');
+    } else if (tgVal.indexOf('FAILED') >= 0) {
+      tgCell.setBackground('#FFEBEE').setFontColor('#C62828');
+    } else {
+      tgCell.setBackground('#FFF9C4').setFontColor('#F57F17');
+    }
+
+    const liveCell = sh.getRange(rIdx, 22);
+    const liveVal = String(rows[i][21]);
+    if (liveVal.indexOf('WIN') >= 0 || liveVal.indexOf('TARGET') >= 0) {
+      liveCell.setBackground('#C8E6C9').setFontColor('#1B5E20');
+    } else if (liveVal.indexOf('LOSS') >= 0 || liveVal.indexOf('STOP') >= 0) {
+      liveCell.setBackground('#FFCDD2').setFontColor('#B71C1C');
+    } else {
+      liveCell.setBackground('#E3F2FD').setFontColor('#0D47A1');
+    }
+  }
+}
+
+function writeIntradayDashboard_(results, todayFoundList, niftyStatus) {
+  setupIntradayDashboardLayout_();
+  const sh = sheet_('INTRADAY_DASHBOARD');
+
+  const todayList = todayFoundList || getTodayIntradayFound_();
+  const todaySentCount = todayList.filter(t => String(t.telegramStatus || '').indexOf('SENT') >= 0).length;
+  sh.getRange('B3').setValue(todayList.length + ' Trade(s)');
+  sh.getRange('D3').setValue(todaySentCount + ' Alert(s)');
+  if (niftyStatus && niftyStatus.label) {
+    sh.getRange('E3:W3').setValue('Nifty: ' + niftyStatus.label + ' | 📌 Rows 5–19 show Latest 15-Min Scan | Scroll to Row 21 ("TODAY TRADE FOUND") for all confirmed intraday trades discovered today.');
+  }
+
+  if (!results || !results.length) {
+    sh.getRange('A5:W5').merge()
+      .setValue('No liquid stocks currently triggering high-probability CPR, ORB or VWAP intraday setups in this 15-min window. Check TODAY TRADE FOUND below (Row 21) for earlier trades today.')
+      .setFontStyle('italic')
+      .setFontColor('#5F6368')
+      .setHorizontalAlignment('center');
+    renderTodayTradeFoundSection_(sh, todayList);
+    return;
+  }
+
+  const rows = results.slice(0, 15).map((r, i) => [
     i + 1,
     r.symbol,
     r.company,
@@ -1028,10 +1291,12 @@ function writeIntradayDashboard_(results) {
       cprCell.setBackground('#FFEBEE').setFontColor('#C62828');
     }
   }
+
+  renderTodayTradeFoundSection_(sh, todayList);
 }
 
 function refreshIntradayDashboard() {
-  startIntradayScan();
+  startIntradayScan(true);
 }
 
 function isMarketHours_() {
@@ -4339,22 +4604,35 @@ function auditIntradayBacktest() {
 
   notifyUser_('Auditing ' + openIndices.length + ' open intraday trades against 5-minute candle paths...', 'Intraday Audit');
   let updatedCount = 0;
+  const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const todayFoundUpdates = {};
 
   openIndices.forEach(idx => {
     const r = rows[idx];
-    const logDateStr = String(r[1]);
+    let logDateStr = '';
+    try {
+      logDateStr = (r[1] instanceof Date) ? Utilities.formatDate(r[1], CFG.TZ, 'yyyy-MM-dd') : String(r[1] || '').trim().slice(0, 10);
+    } catch(e) {
+      logDateStr = String(r[1] || '').trim().slice(0, 10);
+    }
+    const rawSigTime = String(r[2] || '09:30').replace(/:/g, '').slice(0, 4);
+    const sigTimeNum = Number(rawSigTime) || 930;
+
     const symbol = String(r[3]).trim().toUpperCase();
+    const signalStr = String(r[7] || '').toUpperCase();
+    const setupStr = String(r[6] || '').toUpperCase();
     const entry = Number(r[9]);
     let stopLoss = Number(r[10]);
     const target1 = Number(r[11]);
     const target2 = Number(r[12]);
     const qty = Number(r[13]);
-    const initialRisk = entry - stopLoss;
+    const isShort = (signalStr.indexOf('SELL') >= 0 || setupStr.indexOf('SELL') >= 0 || stopLoss > entry);
+    const initialRisk = isShort ? (stopLoss - entry) : (entry - stopLoss);
 
-    if (!symbol || !entry || initialRisk <= 0 || !qty) return;
+    if (!symbol || !entry || initialRisk <= 0 || !qty || !logDateStr) return;
 
     try {
-      const resp = UrlFetchApp.fetch(CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(symbol, 'NSE')) + '?interval=5m&range=2d', {
+      const resp = UrlFetchApp.fetch(CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(symbol, 'NSE')) + '?interval=5m&range=5d', {
         muteHttpExceptions: true,
         headers: { 'User-Agent': 'Mozilla/5.0' }
       });
@@ -4369,20 +4647,26 @@ function auditIntradayBacktest() {
       const highs = q.high || [];
       const lows = q.low || [];
 
-      // Find bars corresponding to trade session
+      // Find bars corresponding to trade session AT OR AFTER signal time
       const forwardBars = [];
       for (let k = 0; k < ts.length; k++) {
         const bDate = Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'yyyy-MM-dd');
         const bTime = Number(Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HHmm'));
-        if (bDate === logDateStr && bTime >= 930 && bTime <= 1530) {
+        if (bDate === logDateStr && bTime >= Math.max(930, sigTimeNum) && bTime <= 1530) {
           const cVal = Number(closes[k]), hVal = Number(highs[k]), lVal = Number(lows[k]);
           if (isFinite(cVal) && cVal > 0) {
-            forwardBars.push({ timeStr: Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HH:mm'), c: cVal, h: hVal || cVal, l: lVal || cVal });
+            forwardBars.push({
+              timeNum: bTime,
+              timeStr: Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HH:mm'),
+              c: cVal,
+              h: hVal || cVal,
+              l: lVal || cVal
+            });
           }
         }
       }
 
-      if (forwardBars.length < 2) return;
+      if (forwardBars.length < 1) return;
 
       let outcomeType = 'OPEN';
       let exitPrice = 0;
@@ -4395,50 +4679,81 @@ function auditIntradayBacktest() {
       for (let b = 0; b < forwardBars.length; b++) {
         const bar = forwardBars[b];
 
-        // Target 1 Reached: Lock breakeven
-        if (bar.h >= target1 && !isTarget1Hit) {
-          isTarget1Hit = true;
-          stopLoss = Math.max(stopLoss, entry + (0.1 * initialRisk));
-        }
-
-        // Target 2 Reached: Full Win!
-        if (bar.h >= target2) {
-          outcomeType = 'TARGET 2 HIT (FULL WIN)';
-          exitPrice = target2;
-          exitTime = bar.timeStr;
-          realizedR = round_((target2 - entry) / initialRisk, 2);
-          realizedPnl = Math.round(qty * (target2 - entry));
-          result = 'WIN';
-          break;
-        }
-
-        // Stop Loss hit
-        if (bar.l <= stopLoss) {
-          if (isTarget1Hit) {
-            outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
-            exitPrice = stopLoss;
-            exitTime = bar.timeStr;
-            realizedR = 1.0; // Partial target locked
-            realizedPnl = Math.round(qty * (entry - stopLoss + (0.5 * (target1 - entry))));
-            result = 'WIN';
-          } else {
-            outcomeType = 'STOP LOSS HIT';
-            exitPrice = stopLoss;
-            exitTime = bar.timeStr;
-            realizedR = -1.0;
-            realizedPnl = -Math.round(qty * initialRisk);
-            result = 'LOSS';
+        if (!isShort) {
+          if (bar.h >= target1 && !isTarget1Hit) {
+            isTarget1Hit = true;
+            stopLoss = Math.max(stopLoss, entry + (0.1 * initialRisk));
           }
-          break;
+          if (bar.h >= target2) {
+            outcomeType = 'TARGET 2 HIT (FULL WIN)';
+            exitPrice = target2;
+            exitTime = bar.timeStr;
+            realizedR = round_((target2 - entry) / initialRisk, 2);
+            realizedPnl = Math.round(qty * (target2 - entry));
+            result = 'WIN';
+            break;
+          }
+          if (bar.l <= stopLoss) {
+            if (isTarget1Hit) {
+              outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
+              exitPrice = stopLoss;
+              exitTime = bar.timeStr;
+              realizedR = 1.0;
+              realizedPnl = Math.round(qty * (0.5 * (target1 - entry) + 0.5 * (stopLoss - entry)));
+              result = 'WIN';
+            } else {
+              outcomeType = 'STOP LOSS HIT';
+              exitPrice = stopLoss;
+              exitTime = bar.timeStr;
+              realizedR = -1.0;
+              realizedPnl = -Math.round(qty * initialRisk);
+              result = 'LOSS';
+            }
+            break;
+          }
+        } else {
+          // SHORT / SELL audit
+          if (bar.l <= target1 && !isTarget1Hit) {
+            isTarget1Hit = true;
+            stopLoss = Math.min(stopLoss, entry - (0.1 * initialRisk));
+          }
+          if (bar.l <= target2) {
+            outcomeType = 'TARGET 2 HIT (FULL WIN)';
+            exitPrice = target2;
+            exitTime = bar.timeStr;
+            realizedR = round_((entry - target2) / initialRisk, 2);
+            realizedPnl = Math.round(qty * (entry - target2));
+            result = 'WIN';
+            break;
+          }
+          if (bar.h >= stopLoss) {
+            if (isTarget1Hit) {
+              outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
+              exitPrice = stopLoss;
+              exitTime = bar.timeStr;
+              realizedR = 1.0;
+              realizedPnl = Math.round(qty * (0.5 * (entry - target1) + 0.5 * (entry - stopLoss)));
+              result = 'WIN';
+            } else {
+              outcomeType = 'STOP LOSS HIT';
+              exitPrice = stopLoss;
+              exitTime = bar.timeStr;
+              realizedR = -1.0;
+              realizedPnl = -Math.round(qty * initialRisk);
+              result = 'LOSS';
+            }
+            break;
+          }
         }
 
-        // Market EOD Close at 03:15 PM
-        if (b === forwardBars.length - 1 || Number(bar.timeStr.replace(':', '')) >= 1515) {
+        // Only close as EOD if 03:15 PM (15:15) reached OR if trade is from a past day
+        if (bar.timeNum >= 1515 || (logDateStr < todayStr && b === forwardBars.length - 1)) {
           outcomeType = 'EOD EXIT (03:15 PM)';
           exitPrice = bar.c;
           exitTime = bar.timeStr;
-          realizedR = round_((bar.c - entry) / initialRisk, 2);
-          realizedPnl = Math.round(qty * (bar.c - entry));
+          const diff = isShort ? (entry - bar.c) : (bar.c - entry);
+          realizedR = round_(diff / initialRisk, 2);
+          realizedPnl = Math.round(qty * diff);
           result = realizedR >= 0.2 ? 'WIN' : (realizedR <= -0.2 ? 'LOSS' : 'BREAKEVEN');
           break;
         }
@@ -4454,6 +4769,11 @@ function auditIntradayBacktest() {
         r[21] = result;
         r[22] = 'Audited at ' + exitTime + ' | Outcome: ' + outcomeType + ' (' + (realizedR >= 0 ? '+' : '') + realizedR + 'R)';
         updatedCount++;
+
+        if (logDateStr === todayStr) {
+          const pnlSign = realizedPnl >= 0 ? '+' : '';
+          todayFoundUpdates[symbol] = (result === 'WIN' ? '🎯 ' : (result === 'LOSS' ? '🛑 ' : '⚪ ')) + outcomeType + ' (' + pnlSign + '₹' + realizedPnl + ')';
+        }
 
         // 📲 One-Way Telegram Alert: Intraday Trade Closed with exact Realized P&L
         try {
@@ -4481,6 +4801,21 @@ function auditIntradayBacktest() {
 
   if (updatedCount > 0) {
     range.setValues(rows);
+    if (Object.keys(todayFoundUpdates).length > 0) {
+      const todayList = getTodayIntradayFound_();
+      let changed = false;
+      todayList.forEach(item => {
+        const st = todayFoundUpdates[String(item.symbol || '').toUpperCase()];
+        if (st && item.liveStatus !== st) {
+          item.liveStatus = st;
+          changed = true;
+        }
+      });
+      if (changed) {
+        saveTodayIntradayFound_(todayList);
+        try { renderTodayTradeFoundSection_(sheet_('INTRADAY_DASHBOARD'), todayList); } catch(e) {}
+      }
+    }
     notifyUser_('Audited ' + updatedCount + ' intraday trade(s). Updating Performance Dashboard...', 'Audit Complete');
   }
 
@@ -5221,76 +5556,98 @@ function sendWhatsAppAlert_(textMessage) {
 
 /**
  * Real-time Intraday Institutional Setup Alert Dispatcher
+ * Returns a status map { [SYMBOL]: statusText } for Today Trade Found tracking.
  */
 function dispatchIntradayAlerts_(topSetups, isManual = false) {
-  if (!topSetups || !topSetups.length) return;
+  const statusMap = {};
+  if (!topSetups || !topSetups.length) return statusMap;
 
   // 🛡️ STRICT INTRADAY MARKET HOURS FILTER:
   // Automated background scans only dispatch during live market hours (09:30 AM to 14:30 PM IST Mon-Fri).
   // If run manually by the user (isManual = true), allow sending so the user can test & verify live alerts.
   if (!isManual && !isIntradayAlertAllowed_()) {
     log_('INFO', 'dispatchIntradayAlerts_', 'Market is closed or past intraday cut-off (09:30 - 14:30 IST). Scheduled Telegram alerts suppressed.');
-    return;
+    topSetups.forEach(s => {
+      const sym = String(s.symbol || '').trim().toUpperCase();
+      if (sym) statusMap[sym] = '⏸️ OUTSIDE MARKET HOURS (09:30-14:30)';
+    });
+    return statusMap;
   }
 
-  const minScore = Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', CFG.INTRADAY_MIN_ALERT_SCORE || 80));
+  const minScore = Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', 75));
   const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyyMMdd');
+  const nowHHmm = Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm');
   const sp = PropertiesService.getScriptProperties();
 
   let sentCount = 0;
   for (let i = 0; i < topSetups.length; i++) {
     const s = topSetups[i];
-    // ZERO FALSE BREAKOUTS & 100% INSTITUTIONAL CONFIRMATION GATE:
-    // Only dispatch to Telegram if:
-    // 1. Score is 80+ (High Conviction)
-    // 2. Signal is explicitly "🟢 STRONG BUY (INST.)" or "🔴 STRONG SELL (SHORT)"
-    // 3. No WICK TRAP, No BEAR TRAP, No EXTENDED, No NIFTY HEADWIND, No LOW VOLUME
-    const isStrongBuy = String(s.signal).indexOf('STRONG BUY') !== -1;
-    const isStrongSell = String(s.signal).indexOf('STRONG SELL') !== -1;
-    const isAvoid = String(s.signal).indexOf('AVOID') !== -1 ||
-      String(s.advisory).indexOf('REJECTED') !== -1 ||
-      String(s.advisory).indexOf('BLOCKED') !== -1 ||
-      String(s.advisory).indexOf('TRAP') !== -1;
-    const isStrictConfirmed = (s.score >= minScore) && (isStrongBuy || isStrongSell) && !isAvoid;
+    const sym = String(s.symbol || '').trim().toUpperCase();
+    // ZERO FALSE BREAKOUTS & INSTITUTIONAL CONFIRMATION GATE:
+    const sigStr = String(s.signal || '');
+    const advStr = String(s.advisory || '');
+    const isBuySignal = sigStr.indexOf('STRONG BUY') !== -1 || sigStr.indexOf('BUY SETUP') !== -1;
+    const isSellSignal = sigStr.indexOf('STRONG SELL') !== -1 || sigStr.indexOf('SELL SETUP') !== -1;
+    const isAvoid = sigStr.indexOf('AVOID') !== -1 ||
+      sigStr.indexOf('WATCH') !== -1 ||
+      advStr.indexOf('REJECTED') !== -1 ||
+      advStr.indexOf('BLOCKED') !== -1 ||
+      advStr.indexOf('TRAP') !== -1;
+    const isStrictConfirmed = (s.score >= minScore) && (isBuySignal || isSellSignal) && !isAvoid;
 
     if (isStrictConfirmed) {
-      const alertKey = 'ALERT_' + todayStr + '_' + s.symbol;
+      const alertKey = 'ALERT_' + todayStr + '_' + sym;
       const alreadySent = sp.getProperty(alertKey);
 
-      if (!alreadySent) {
-        const isShort = isSell;
-        const riskAmt = isShort ? round_(s.stopLoss - s.cmp, 2) : round_(s.cmp - s.stopLoss, 2);
-        const headerTitle = isShort ? '🔴 <b>INTRADAY TRADE ACTIVE (SELL / SHORT)</b> 🔴' : '⚡ <b>INTRADAY TRADE ACTIVE (BUY)</b> ⚡';
-        const actionLabel = isShort ? '🚨 <b>ACTION: SELL (SHORT MIS) FIRST</b>' : '🟢 <b>ACTION: BUY (LONG MIS)</b>';
+      if (alreadySent) {
+        statusMap[sym] = '✅ ' + alreadySent;
+      } else {
+        try {
+          const isShort = isSellSignal;
+          const riskAmt = isShort ? round_(s.stopLoss - s.cmp, 2) : round_(s.cmp - s.stopLoss, 2);
+          const headerTitle = isShort ? '🔴 <b>INTRADAY TRADE ACTIVE (SELL / SHORT)</b> 🔴' : '⚡ <b>INTRADAY TRADE ACTIVE (BUY)</b> ⚡';
+          const actionLabel = isShort ? '🚨 <b>ACTION: SELL (SHORT MIS) FIRST</b>' : '🟢 <b>ACTION: BUY (LONG MIS)</b>';
 
-        const msg = 
-          headerTitle + '\n' +
-          '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
-          '🎯 <b>Stock:</b> #' + s.symbol + ' (' + s.sector + ')\n' +
-          actionLabel + '\n' +
-          '📊 <b>Setup:</b> ' + s.setupType + '\n' +
-          '⭐ <b>Signal:</b> ' + s.signal + ' [Score: <b>' + s.score + '/100</b>]\n' +
-          '💵 <b>Entry (CMP):</b> ₹' + round_(s.cmp, 2) + '\n' +
-          '🛑 <b>Stop Loss:</b> ₹' + round_(s.stopLoss, 2) + ' (Risk: ₹' + riskAmt + ')\n' +
-          '🎯 <b>Target 1 (1:1.5):</b> ₹' + round_(s.target1, 2) + '\n' +
-          '🎯 <b>Target 2 (1:2.5):</b> ₹' + round_(s.target2, 2) + '\n' +
-          '📦 <b>Suggested Qty:</b> ' + s.tradeQty + ' shares (5x Margin: ₹' + Number(s.investedMargin).toLocaleString('en-IN') + ')\n' +
-          '🛡️ <b>Risk Budget:</b> ₹' + Number(s.maxRisk).toLocaleString('en-IN') + '\n' +
-          '📈 <b>VWAP:</b> ₹' + round_(s.vwap, 2) + ' | <b>CPR:</b> ' + s.cprStatus + '\n' +
-          '💡 <b>Advisory:</b> ' + s.advisory + '\n' +
-          '⏰ <b>Signal Time:</b> ' + (s.time || Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm')) + ' IST\n' +
-          '━━━━━━━━━━━━━━━━━━━━━━━━━';
+          const msg =
+            headerTitle + '\n' +
+            '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+            '🎯 <b>Stock:</b> #' + sym + ' (' + s.sector + ')\n' +
+            actionLabel + '\n' +
+            '📊 <b>Setup:</b> ' + s.setupType + '\n' +
+            '⭐ <b>Signal:</b> ' + s.signal + ' [Score: <b>' + s.score + '/100</b>]\n' +
+            '💵 <b>Entry (CMP):</b> ₹' + round_(s.cmp, 2) + '\n' +
+            '🛑 <b>Stop Loss:</b> ₹' + round_(s.stopLoss, 2) + ' (Risk: ₹' + riskAmt + ')\n' +
+            '🎯 <b>Target 1 (1:1.5):</b> ₹' + round_(s.target1, 2) + '\n' +
+            '🎯 <b>Target 2 (1:2.5):</b> ₹' + round_(s.target2, 2) + '\n' +
+            '📦 <b>Suggested Qty:</b> ' + s.tradeQty + ' shares (5x Margin: ₹' + Number(s.investedMargin).toLocaleString('en-IN') + ')\n' +
+            '🛡️ <b>Risk Budget:</b> ₹' + Number(s.maxRisk).toLocaleString('en-IN') + '\n' +
+            '📈 <b>VWAP:</b> ₹' + round_(s.vwap, 2) + ' | <b>CPR:</b> ' + s.cprStatus + '\n' +
+            '💡 <b>Advisory:</b> ' + s.advisory + '\n' +
+            '⏰ <b>Signal Time:</b> ' + (s.time || nowHHmm) + ' IST\n' +
+            '━━━━━━━━━━━━━━━━━━━━━━━━━';
 
-        const tgOk = sendTelegramAlert_(msg);
-        sendWhatsAppAlert_('⚡ INTRADAY ' + (isShort ? 'SHORT' : 'BUY') + ': #' + s.symbol + ' @ ₹' + round_(s.cmp, 2) + ' | SL: ₹' + round_(s.stopLoss, 2) + ' | T1: ₹' + round_(s.target1, 2) + ' | ' + s.setupType);
-        
-        if (tgOk) {
-          sp.setProperty(alertKey, 'SENT');
-          sentCount++;
+          const tgOk = sendTelegramAlert_(msg);
+          sendWhatsAppAlert_('⚡ INTRADAY ' + (isShort ? 'SHORT' : 'BUY') + ': #' + sym + ' @ ₹' + round_(s.cmp, 2) + ' | SL: ₹' + round_(s.stopLoss, 2) + ' | T1: ₹' + round_(s.target1, 2) + ' | ' + s.setupType);
+
+          if (tgOk) {
+            const sentStamp = 'SENT (' + nowHHmm + ')';
+            sp.setProperty(alertKey, sentStamp);
+            statusMap[sym] = '✅ ' + sentStamp;
+            sentCount++;
+          } else {
+            const lastErr = sp.getProperty('LAST_TELEGRAM_ERROR') || 'Unknown error';
+            statusMap[sym] = '❌ FAILED: ' + lastErr.slice(0, 45);
+          }
+        } catch(dispatchErr) {
+          log_('ERROR', 'dispatchIntradayAlerts_', sym + ': ' + dispatchErr.message);
+          statusMap[sym] = '❌ ERROR: ' + dispatchErr.message.slice(0, 40);
         }
       }
+    } else if (!isAvoid && (isBuySignal || isSellSignal)) {
+      statusMap[sym] = 'ℹ️ SCORE ' + s.score + ' (< ' + minScore + ')';
     }
   }
+  return statusMap;
 }
 
 /**
