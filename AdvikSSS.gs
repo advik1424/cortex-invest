@@ -704,21 +704,30 @@ function startIntradayScan(isManual = false) {
           const orbRange = round_(orbHigh - orbLow, 2);
           const orbRangePct = orbHigh > 0 ? round_((orbRange / orbHigh) * 100, 2) : 0;
 
-          // 4. Candle Shape & Anti-Bull Trap Wick Filter
+          // 4. Candle Shape, Body Dominance & Anti-Trap Filters
           // If the newest 5m bar just started (<35% of avg volume), evaluate candle quality & volume on the last completed 5m bar
           const avg5mVol = mean_(todayBars.slice(0, last).map(bar => bar.v)) || 1;
           const liveBar = todayBars[last];
           const isFormingNewBar = (last >= 4) && (liveBar.v < avg5mVol * 0.35);
           const lastBar = isFormingNewBar ? todayBars[last - 1] : liveBar;
           const candleRange = lastBar.h - lastBar.l;
+          const candleBody = Math.abs(lastBar.c - lastBar.o);
+          const bodyPct = candleRange > 0 ? round_((candleBody / candleRange) * 100, 1) : 100;
           const candleBodyTop = Math.max(lastBar.c, lastBar.o);
           const upperWick = lastBar.h - candleBodyTop;
           const upperWickPct = candleRange > 0 ? round_((upperWick / candleRange) * 100, 1) : 0;
           const closingRangePct = candleRange > 0 ? round_(((lastBar.c - lastBar.l) / candleRange) * 100, 1) : 100;
 
-          const isBullTrapWick = (candleRange > 0) && (upperWickPct > 35.0 || closingRangePct < 65.0);
-          const isStrongBullCandle = (closingRangePct >= 72.0) && (upperWickPct <= 25.0);
-          const candleQualityStr = closingRangePct + '% Close' + (upperWickPct > 30 ? ' (⚠️ Wick ' + upperWickPct + '%)' : ' (Clean Bar)');
+          const isBullTrapWick = (candleRange > 0) && (upperWickPct > 35.0 || closingRangePct < 65.0 || bodyPct < 45.0);
+          const isStrongBullCandle = (closingRangePct >= 72.0) && (upperWickPct <= 25.0) && (bodyPct >= 50.0);
+          const candleQualityStr = closingRangePct + '% Close | ' + bodyPct + '% Body' + (upperWickPct > 30 ? ' (⚠️ Wick ' + upperWickPct + '%)' : '');
+
+          // Gap Exhaustion, Wide CPR Chop & 5-Minute EMA9 / RSI14 Order-Flow
+          const gapPct = (pdc > 0) ? round_(((openDay - pdc) / pdc) * 100, 2) : 0;
+          const isInsideWideCpr = (!isNarrowCpr && cprTop > 0 && cmp >= cprBottom && cmp <= cprTop);
+          const closes5m = todayBars.map(bar => bar.c);
+          const ema9_5m = closes5m.length >= 10 ? ema_(closes5m, 9) : vwap;
+          const rsi5m = closes5m.length >= 16 ? rsi_(closes5m, 14) : (cmp >= vwap ? 58 : 42);
 
           // 5. Volume Surge
           const effectiveVol = Math.max(liveBar.v, isFormingNewBar ? todayBars[last - 1].v : 0);
@@ -861,53 +870,77 @@ function startIntradayScan(isManual = false) {
 
             let signal = 'WATCH';
             if (side === 'BUY') {
-              const isSectorAlpha = (dayChangePct >= 0.7) && (recentVolRatio >= 1.35);
-              if (riskPct < 0.25 || riskPct > 3.5) {
+              const isSectorAlpha = (dayChangePct >= 0.7) && (recentVolRatio >= 1.50);
+              if (riskPct < 0.35 || riskPct > 3.0) {
                 signal = '⚪ AVOID (NOISY SL)';
-                advisory = 'CONFIRMATION REJECTED: Stop loss distance (' + round_(riskPct, 2) + '%) outside institutional 0.25%–3.5% intraday corridor.';
-              } else if (isBullTrapWick || upperWickPct > 25.0 || closingRangePct < 70.0) {
-                signal = '🔴 AVOID (WICK TRAP)';
-                advisory = 'CONFIRMATION REJECTED: Upper wick rejection (' + upperWickPct + '%). Sellers absorbing breakout (Bull Trap).';
+                advisory = 'ZERO-NOISE REJECTED: Stop loss (' + round_(riskPct, 2) + '%) outside strict 0.35%–3.0% intraday band.';
+              } else if (gapPct > 2.8) {
+                signal = '🟡 AVOID (GAP EXHAUSTED)';
+                advisory = 'ZERO-NOISE REJECTED: Morning gap-up +' + gapPct + '% already exhausted; avoid chasing top.';
+              } else if (isInsideWideCpr) {
+                signal = '⚪ AVOID (CPR CHOP ZONE)';
+                advisory = 'ZERO-NOISE REJECTED: Price trapped inside wide CPR sideways chop zone.';
+              } else if (isBullTrapWick || upperWickPct > 25.0 || closingRangePct < 70.0 || bodyPct < 45.0) {
+                signal = '🔴 AVOID (WICK/DOJI TRAP)';
+                advisory = 'ZERO-NOISE REJECTED: Weak candle body (' + bodyPct + '%) or upper wick rejection (' + upperWickPct + '%).';
               } else if (distFromVwapPct > 2.0) {
                 signal = '🟡 AVOID (EXTENDED)';
-                advisory = 'CONFIRMATION REJECTED: Overextended +' + distFromVwapPct + '% above VWAP (Risk of pullback).';
+                advisory = 'ZERO-NOISE REJECTED: Overextended +' + distFromVwapPct + '% above VWAP (Pullback risk).';
+              } else if (cmp < ema9_5m || rsi5m < 52 || rsi5m > 76) {
+                signal = '⚪ AVOID (WEAK 5M TREND)';
+                advisory = 'ZERO-NOISE REJECTED: Price below 5M EMA9 or 5M RSI (' + round_(rsi5m, 1) + ') outside 52–76 momentum sweet spot.';
+              } else if (buyVolPct < 52.0) {
+                signal = '⚪ AVOID (WEAK ORDER FLOW)';
+                advisory = 'ZERO-NOISE REJECTED: Cumulative Buy Volume Delta (' + buyVolPct + '%) < 52% buyer dominance.';
               } else if (niftyStatus.isBearish && !isSectorAlpha) {
                 signal = '⚪ AVOID (NIFTY HEADWIND)';
-                advisory = 'CONFIRMATION BLOCKED: Broad market falling (' + niftyStatus.label + '). High false breakout risk.';
-              } else if (recentVolRatio < 1.40) {
+                advisory = 'ZERO-NOISE BLOCKED: Broad market falling (' + niftyStatus.label + '). High false breakout risk.';
+              } else if (recentVolRatio < 1.50) {
                 signal = '⚪ AVOID (LOW VOLUME)';
-                advisory = 'CONFIRMATION REJECTED: Breakout volume (' + recentVolRatio + 'x) below 1.4x institutional threshold.';
-              } else if (isMidDayChop && score < 82) {
+                advisory = 'ZERO-NOISE REJECTED: Breakout volume (' + recentVolRatio + 'x) below strict 1.5x institutional threshold.';
+              } else if (isMidDayChop && score < 84) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
-                advisory = 'CONFIRMATION BLOCKED: Mid-day chop window (11:15–13:15) requires score >= 82.';
+                advisory = 'ZERO-NOISE BLOCKED: Mid-day chop window (11:15–13:15) requires elite score >= 84.';
               } else if (score >= 80) {
                 signal = '🟢 STRONG BUY (INST.)';
-                advisory += ' [100% Institutional Confirmation: Vol ' + recentVolRatio + 'x | Clean Close]';
+                advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Delta ' + buyVolPct + '%]';
               } else {
                 signal = '🟢 BUY SETUP';
               }
             } else { // SHORT SIGNALS
-              if (riskPct < 0.25 || riskPct > 3.5) {
+              if (riskPct < 0.35 || riskPct > 3.0) {
                 signal = '⚪ AVOID (NOISY SL)';
-                advisory = 'CONFIRMATION REJECTED: Stop loss distance (' + round_(riskPct, 2) + '%) outside institutional 0.25%–3.5% intraday corridor.';
-              } else if (isBearTrapWick || lowerWickPct > 25.0 || closingRangePct > 30.0) {
-                signal = '🔴 AVOID (BEAR TRAP)';
-                advisory = 'CONFIRMATION REJECTED: Lower wick bounce (' + lowerWickPct + '%). Buyers absorbing breakdown (Bear Trap).';
+                advisory = 'ZERO-NOISE REJECTED: Stop loss (' + round_(riskPct, 2) + '%) outside strict 0.35%–3.0% intraday band.';
+              } else if (gapPct < -2.8) {
+                signal = '🟡 AVOID (GAP EXHAUSTED)';
+                advisory = 'ZERO-NOISE REJECTED: Morning gap-down ' + gapPct + '% already overextended; snapback risk.';
+              } else if (isInsideWideCpr) {
+                signal = '⚪ AVOID (CPR CHOP ZONE)';
+                advisory = 'ZERO-NOISE REJECTED: Price trapped inside wide CPR sideways chop zone.';
+              } else if (isBearTrapWick || lowerWickPct > 25.0 || closingRangePct > 30.0 || bodyPct < 45.0) {
+                signal = '🔴 AVOID (BEAR/DOJI TRAP)';
+                advisory = 'ZERO-NOISE REJECTED: Weak candle body (' + bodyPct + '%) or lower wick bounce (' + lowerWickPct + '%).';
               } else if (distFromVwapPct < -2.0) {
                 signal = '🟡 AVOID (EXTENDED)';
-                advisory = 'CONFIRMATION REJECTED: Overextended -' + Math.abs(distFromVwapPct) + '% below VWAP (Risk of snapback).';
+                advisory = 'ZERO-NOISE REJECTED: Overextended -' + Math.abs(distFromVwapPct) + '% below VWAP (Snapback risk).';
+              } else if (cmp > ema9_5m || rsi5m > 48 || rsi5m < 24) {
+                signal = '⚪ AVOID (WEAK 5M TREND)';
+                advisory = 'ZERO-NOISE REJECTED: Price above 5M EMA9 or 5M RSI (' + round_(rsi5m, 1) + ') outside 24–48 short momentum zone.';
+              } else if (buyVolPct > 48.0) {
+                signal = '⚪ AVOID (BUYER ABSORPTION)';
+                advisory = 'ZERO-NOISE REJECTED: Buy Volume Delta (' + buyVolPct + '%) > 48%; sellers lack full control.';
               } else if (niftyStatus.isBullish) {
                 signal = '⚪ AVOID (NIFTY TAILWIND)';
-                advisory = 'CONFIRMATION BLOCKED: Broad market rallying (' + niftyStatus.label + '). Shorting prohibited.';
-              } else if (recentVolRatio < 1.40) {
+                advisory = 'ZERO-NOISE BLOCKED: Broad market rallying (' + niftyStatus.label + '). Shorting prohibited.';
+              } else if (recentVolRatio < 1.50) {
                 signal = '⚪ AVOID (LOW VOLUME)';
-                advisory = 'CONFIRMATION REJECTED: Breakdown volume (' + recentVolRatio + 'x) below 1.4x institutional threshold.';
-              } else if (isMidDayChop && score < 82) {
+                advisory = 'ZERO-NOISE REJECTED: Breakdown volume (' + recentVolRatio + 'x) below strict 1.5x institutional threshold.';
+              } else if (isMidDayChop && score < 84) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
-                advisory = 'CONFIRMATION BLOCKED: Mid-day chop window (11:15–13:15) requires score >= 82.';
+                advisory = 'ZERO-NOISE BLOCKED: Mid-day chop window (11:15–13:15) requires elite score >= 84.';
               } else if (score >= 80) {
                 signal = '🔴 STRONG SELL (SHORT)';
-                advisory += ' [100% Institutional Confirmation: Vol ' + recentVolRatio + 'x | Clean Breakdown]';
+                advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Sell Delta ' + round_(100 - buyVolPct, 1) + '%]';
               } else {
                 signal = '🔴 SELL SETUP';
               }
@@ -952,14 +985,17 @@ function startIntradayScan(isManual = false) {
       });
     }
 
-    // Sort actionable confirmed trades FIRST (highest score first), then AVOID/WATCH setups below
-    intradayCandidates.sort((a, b) => {
-      const aActionable = (String(a.signal).indexOf('AVOID') === -1 && String(a.signal).indexOf('WATCH') === -1) ? 1 : 0;
-      const bActionable = (String(b.signal).indexOf('AVOID') === -1 && String(b.signal).indexOf('WATCH') === -1) ? 1 : 0;
-      if (aActionable !== bActionable) return bActionable - aActionable;
+    // Zero-Noise Display: Prioritize confirmed actionable setups FIRST; show only elite near-misses (score >= 82)
+    const actionableSetups = intradayCandidates.filter(c => String(c.signal).indexOf('AVOID') === -1 && String(c.signal).indexOf('WATCH') === -1);
+    const highScoreWatch = intradayCandidates.filter(c => String(c.signal).indexOf('AVOID') >= 0 && Number(c.score) >= 82).slice(0, 5);
+    const cleanDashboardList = [...actionableSetups, ...highScoreWatch];
+    cleanDashboardList.sort((a, b) => {
+      const aAct = (String(a.signal).indexOf('AVOID') === -1 && String(a.signal).indexOf('WATCH') === -1) ? 1 : 0;
+      const bAct = (String(b.signal).indexOf('AVOID') === -1 && String(b.signal).indexOf('WATCH') === -1) ? 1 : 0;
+      if (aAct !== bAct) return bAct - aAct;
       return b.score - a.score;
     });
-    const topIntraday = intradayCandidates.slice(0, CFG.MAX_INTRADAY_STOCKS || 15);
+    const topIntraday = cleanDashboardList.slice(0, CFG.MAX_INTRADAY_STOCKS || 15);
 
     logIntradaySetupsToBacktest_(topIntraday);
     const alertStatusMap = dispatchIntradayAlerts_(intradayCandidates, manualRun) || {};
@@ -1006,8 +1042,8 @@ function buildDynamicIntradayWatchlist(silent = false) {
 
   const qualified = [];
   const seen = new Set();
-  const minTurnoverCr = Number(getSetting_('MIN_INTRADAY_TURNOVER_CR', 15));
-  const minTurnover = minTurnoverCr * 10000000; // ₹15 Crore default institutional liquidity
+  const minTurnoverCr = Number(getSetting_('MIN_INTRADAY_TURNOVER_CR', 20));
+  const minTurnover = minTurnoverCr * 10000000; // ₹20 Crore institutional liquidity floor (zero thin-cap noise)
   const minPrice = Math.max(80, Number(CFG.INTRADAY_MIN_PRICE || 80));
   const maxPrice = Number(CFG.INTRADAY_MAX_PRICE || 4000);
 
@@ -1032,7 +1068,7 @@ function buildDynamicIntradayWatchlist(silent = false) {
 
     if (!(isVolExpansion || isCoiledCompression || isBreakoutProx || isShortBreak || isActiveSetup)) return;
 
-    // Quantitative Intraday Edge Score (must clear 55+ hurdle)
+    // Quantitative Intraday Edge Score (must clear 60+ hurdle for zero-noise quality)
     const turnoverCr = turnover / 10000000;
     let edgeScore = 30;
     if (isCoiledCompression) edgeScore += 22;
@@ -1046,7 +1082,7 @@ function buildDynamicIntradayWatchlist(silent = false) {
     else edgeScore += 4;
     if (volRatio >= 2.0) edgeScore += 8;
 
-    if (edgeScore < 55) return;
+    if (edgeScore < 60) return;
 
     const reasons = [];
     if (isNarrowPredCpr) reasons.push('Narrow CPR');
@@ -5680,34 +5716,51 @@ function runRealIntradayBacktest() {
           const nDay = niftyDayBullMap[sessDate];
           const isNiftyBull = nDay ? (nDay.close >= nDay.open * 0.999) : true;
 
-          // Walk forward candle-by-candle between 09:30 and 14:30 to find the FIRST high-conviction entry
-          let sumTpVol = 0, sumVol = 0;
+          // Walk forward candle-by-candle between 09:30 and 14:30 with ZERO-NOISE gates
+          const gapPct = pdc > 0 ? ((bars[0].o - pdc) / pdc) * 100 : 0;
+          let sumTpVol = 0, sumVol = 0, buyV = 0, sellV = 0;
           const vwapArr = [];
+          const closesArr = [];
           for (let k = 0; k < bars.length; k++) {
             const tp = (bars[k].h + bars[k].l + bars[k].c) / 3;
             sumTpVol += tp * bars[k].v;
             sumVol += bars[k].v;
             vwapArr.push(sumVol > 0 ? sumTpVol / sumVol : bars[k].c);
+            closesArr.push(bars[k].c);
           }
 
           for (let k = 3; k < bars.length; k++) {
             const bar = bars[k];
+            if (bar.c >= bar.o) buyV += bar.v; else sellV += bar.v;
             if (bar.tNum < 930 || bar.tNum > 1430) continue;
+
             const vwap = vwapArr[k];
             const pastVwap = vwapArr[Math.max(0, k - 3)];
             const vwapSlope = ((vwap - pastVwap) / (pastVwap || 1)) * 100;
             const avgVol = mean_(bars.slice(0, k).map(b2 => b2.v)) || 1;
             const volRatio = bar.v / avgVol;
-            if (volRatio < 1.45) continue;
+            if (volRatio < 1.50) continue;
 
             const cRange = bar.h - bar.l;
             if (cRange <= 0) continue;
+            const bodyPct = (Math.abs(bar.c - bar.o) / cRange) * 100;
+            if (bodyPct < 45.0) continue; // Reject indecisive Doji/Spinning-top noise
+
             const closePct = ((bar.c - bar.l) / cRange) * 100;
             const distVwapPct = ((bar.c - vwap) / vwap) * 100;
+            const isInsideWideCpr = (!isNarrowCpr && cprTop > 0 && bar.c >= cprBottom && bar.c <= cprTop);
+            if (isInsideWideCpr) continue; // Zero sideways CPR chop noise
+
+            const totV = buyV + sellV;
+            const buyDeltaPct = totV > 0 ? (buyV / totV) * 100 : 50;
+            const sliceCloses = closesArr.slice(0, k + 1);
+            const ema9 = sliceCloses.length >= 10 ? ema_(sliceCloses, 9) : vwap;
+            const r5m = sliceCloses.length >= 16 ? rsi_(sliceCloses, 14) : 55;
+            const isMidChop = (bar.tNum >= 1115 && bar.tNum <= 1315);
 
             let side = null, setupType = '', sl = 0, score = 60;
-            // BUY Trigger
-            if (isNiftyBull && bar.c >= vwap && vwapSlope >= 0 && distVwapPct <= 2.0 && closePct >= 72) {
+            // BUY Trigger (Zero-Noise Aligned)
+            if (isNiftyBull && gapPct <= 2.8 && bar.c >= vwap && bar.c > ema9 && vwapSlope >= 0 && distVwapPct <= 2.0 && closePct >= 72 && buyDeltaPct >= 52 && r5m >= 52 && r5m <= 76) {
               if (isNarrowCpr && bar.c > cprTop) {
                 side = 'BUY'; setupType = '🔥 NARROW CPR TREND (BUY)'; sl = Math.max(cprTop * 0.994, vwap * 0.994); score = 88;
               } else if (bar.c >= pdh * 0.998) {
@@ -5716,8 +5769,8 @@ function runRealIntradayBacktest() {
                 side = 'BUY'; setupType = '15M ORB BREAKOUT (BUY)'; sl = Math.max(orbLow, orbHigh - 0.50 * orbRange); score = 85;
               }
             }
-            // SELL Trigger
-            else if (!isNiftyBull && bar.c <= vwap && vwapSlope <= 0 && distVwapPct >= -2.0 && closePct <= 28) {
+            // SELL Trigger (Zero-Noise Aligned)
+            else if (!isNiftyBull && gapPct >= -2.8 && bar.c <= vwap && bar.c < ema9 && vwapSlope <= 0 && distVwapPct >= -2.0 && closePct <= 28 && buyDeltaPct <= 48 && r5m <= 48 && r5m >= 24) {
               if (isNarrowCpr && bar.c < cprBottom) {
                 side = 'SELL'; setupType = '🔥 NARROW CPR BREAKDOWN (SELL)'; sl = Math.min(cprBottom * 1.006, vwap * 1.006); score = 88;
               } else if (bar.c <= pdl * 1.002) {
@@ -5731,10 +5784,11 @@ function runRealIntradayBacktest() {
             const entry = bar.c;
             const riskPerShare = side === 'BUY' ? (entry - sl) : (sl - entry);
             const riskPct = (riskPerShare / entry) * 100;
-            if (riskPerShare <= 0 || riskPct < 0.25 || riskPct > 3.5) continue;
+            if (riskPerShare <= 0 || riskPct < 0.35 || riskPct > 3.0) continue;
 
             if (volRatio >= 2.0) score += 10; else score += 6;
             score = Math.min(100, score);
+            if (isMidChop && score < 84) continue;
             const qty = Math.max(1, Math.floor(riskBudget / riskPerShare));
             const t1 = side === 'BUY' ? round_(entry + 1.5 * riskPerShare, 2) : round_(entry - 1.5 * riskPerShare, 2);
             const t2 = side === 'BUY' ? round_(entry + 2.5 * riskPerShare, 2) : round_(entry - 2.5 * riskPerShare, 2);
