@@ -281,6 +281,8 @@ function onOpen() {
   try { syncCredentialsToScriptProperties_(); } catch(e) {}
   SpreadsheetApp.getUi().createMenu('⚡ AdvikSSS — Institutional AI Suite')
     .addItem('1. Setup / Repair All Sheets', 'setupAllSheets')
+    .addItem('⏰ 2. Enable 100% Cloud Auto-Trading & EOD Triggers (1-Click)', 'installTriggers')
+    .addItem('🛑 Disable All Automated Triggers', 'clearAllTriggers')
     .addSeparator()
     .addSubMenu(SpreadsheetApp.getUi().createMenu('⚡ INTRADAY TRADING ENGINE (Live)')
       .addItem('▶️ Run Live Intraday Scan (ORB + VWAP Reversal)', 'runManualIntradayScan')
@@ -999,13 +1001,21 @@ function startIntradayScan(isManual = false) {
     });
     const topIntraday = cleanDashboardList.slice(0, CFG.MAX_INTRADAY_STOCKS || 15);
 
-    logIntradaySetupsToBacktest_(topIntraday);
-    const alertStatusMap = dispatchIntradayAlerts_(intradayCandidates, manualRun) || {};
-    const todayFoundTrades = updateTodayIntradayFound_(intradayCandidates, alertStatusMap);
-    writeIntradayDashboard_(topIntraday, todayFoundTrades, niftyStatus, watchlistMeta);
-    try { auditIntradayBacktest(); } catch(e) {} // Auto-audits open intraday trades & sends CLOSED alerts with P&L
+    // Only log & persist today's cumulative intraday discoveries during real market hours (09:30-15:15 Mon-Fri)
+    const nowTimeCheck = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
+    const isLiveLogWindow = isWeekday_() && nowTimeCheck >= 930 && nowTimeCheck <= 1515;
+    if (isLiveLogWindow) {
+      logIntradaySetupsToBacktest_(topIntraday);
+      const alertStatusMap = dispatchIntradayAlerts_(intradayCandidates, manualRun) || {};
+      const todayFoundTrades = updateTodayIntradayFound_(intradayCandidates, alertStatusMap);
+      writeIntradayDashboard_(topIntraday, todayFoundTrades, niftyStatus, watchlistMeta);
+    } else {
+      const todayFoundTrades = getTodayIntradayFound_();
+      writeIntradayDashboard_(topIntraday, todayFoundTrades, niftyStatus, watchlistMeta);
+    }
+    try { auditIntradayBacktest(); } catch(e) {} // Auto-audits open intraday trades, updates live MTM, & executes 03:15 PM MIS Square-off
     try { monitorPortfolioSentinel_(); } catch(e) {}
-    notifyUser_('Intraday Radar updated! Scanned ' + candidatePool.length + ' dynamic stocks | Live: ' + topIntraday.length + ' | Today Found: ' + todayFoundTrades.length, 'Intraday Complete');
+    notifyUser_('Intraday Radar updated! Scanned ' + candidatePool.length + ' dynamic stocks | Live: ' + topIntraday.length, 'Intraday Complete');
   } catch(err) {
     log_('ERROR', 'startIntradayScan', err.message);
     notifyUser_('Scan completed with partial results: ' + err.message, 'Intraday Scan');
@@ -1442,9 +1452,15 @@ function renderTodayTradeFoundSection_(sh, todayFoundList) {
   for (let i = 0; i < rows.length; i++) {
     const rIdx = dataStartRow + i;
     const liveVal = String(rows[i][21] || '').toUpperCase();
-    const isWinRow = liveVal.indexOf('🎯') >= 0 || liveVal.indexOf('WIN') >= 0 || liveVal.indexOf('TARGET') >= 0 || liveVal.indexOf('+₹') >= 0;
-    const isLossRow = !isWinRow && (liveVal.indexOf('🛑') >= 0 || liveVal.indexOf('LOSS') >= 0 || liveVal.indexOf('STOP') >= 0 || liveVal.indexOf('-₹') >= 0 || liveVal.indexOf('₹-') >= 0);
-    const isClosedNeutral = !isWinRow && !isLossRow && (liveVal.indexOf('EOD') >= 0 || liveVal.indexOf('BREAKEVEN') >= 0 || liveVal.indexOf('⚪') >= 0 || liveVal.indexOf('CLOSED') >= 0);
+    const isClosedTrade = liveVal.indexOf('OPEN') < 0 && liveVal.indexOf('LIVE') < 0 && (
+      liveVal.indexOf('CLOSED') >= 0 || liveVal.indexOf('🎯') >= 0 || liveVal.indexOf('🛑') >= 0 ||
+      liveVal.indexOf('WIN') >= 0 || liveVal.indexOf('LOSS') >= 0 ||
+      liveVal.indexOf('TARGET') >= 0 || liveVal.indexOf('STOP') >= 0 ||
+      liveVal.indexOf('MIS') >= 0 || liveVal.indexOf('EOD') >= 0 || liveVal.indexOf('BREAKEVEN') >= 0
+    );
+    const isWinRow = isClosedTrade && (liveVal.indexOf('🎯') >= 0 || liveVal.indexOf('WIN') >= 0 || liveVal.indexOf('TARGET') >= 0 || liveVal.indexOf('+₹') >= 0);
+    const isLossRow = isClosedTrade && !isWinRow && (liveVal.indexOf('🛑') >= 0 || liveVal.indexOf('LOSS') >= 0 || liveVal.indexOf('STOP') >= 0 || liveVal.indexOf('-₹') >= 0 || liveVal.indexOf('₹-') >= 0);
+    const isClosedNeutral = isClosedTrade && !isWinRow && !isLossRow;
 
     if (isWinRow) {
       sh.getRange(rIdx, 1, 1, 23).setBackground('#D4EDDA').setFontColor('#155724');
@@ -1647,18 +1663,23 @@ function scheduledIntradayEodAudit() {
 }
 
 /**
- * Scheduled trigger handler for 15-minute intraday scanner.
- * Silently exits if outside 09:30 - 14:30 IST window.
+ * Scheduled trigger handler for 15-minute intraday engine.
+ * - 09:30 AM – 02:30 PM IST: Scans for new high-conviction setups + audits live positions.
+ * - 02:31 PM – 03:35 PM IST: No new entries; acts like Broker MIS engine tracking live SL/T1/T2 and executing 03:15 PM MIS Auto Square-Off.
  */
 function scheduledIntradayScan() {
   const d = new Date();
   const dayStr = Utilities.formatDate(d, CFG.TZ, 'E');
   if (dayStr === 'Sat' || dayStr === 'Sun') return;
   const t = Number(Utilities.formatDate(d, CFG.TZ, 'HHmm'));
-  if (t < 930 || t > 1430) {
-    return; // Strictly between 09:30 AM and 02:30 PM IST
+  if (t >= 930 && t <= 1430) {
+    startIntradayScan(false);
+    return;
   }
-  startIntradayScan(false);
+  if (t > 1430 && t <= 1535) {
+    log_('INFO', 'scheduledIntradayScan_MIS', 'Active MIS Monitor & Auto Square-Off check at ' + t + ' IST.');
+    try { auditIntradayBacktest(); } catch(e) { log_('WARN', 'scheduledIntradayScan_MIS', e.message); }
+  }
 }
 
 function runManualIntradayScan() {
@@ -4857,6 +4878,10 @@ function setupPerformanceDashboardLayout_() {
 function logIntradaySetupsToBacktest_(candidates) {
   if (!candidates || !candidates.length) return;
   try {
+    // Strictly prevent post-market / weekend manual scans from logging fake OPEN trades into INTRADAY_BACKTEST
+    const nowHHMM = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
+    if (!isWeekday_() || nowHHMM < 930 || nowHHMM > 1515) return;
+
     const sh = sheet_('INTRADAY_BACKTEST');
     const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
     const existingRows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues() : [];
@@ -4993,7 +5018,54 @@ function logSwingSetupsToBacktest_(trades, regime) {
 }
 
 /**
- * Audits all open Intraday trades against 5-minute bar trajectories forward to 03:15 PM EOD.
+ * Bulletproof parser for Sheet date values (handles YYYY-MM-DD, DD/MM/YYYY, Date objects).
+ */
+function parseSheetDateYMD_(rawVal, dispVal) {
+  const disp = String(dispVal || '').trim();
+  const isoMatch = disp.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return isoMatch[1] + '-' + isoMatch[2] + '-' + isoMatch[3];
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+    try { return Utilities.formatDate(rawVal, CFG.TZ, 'yyyy-MM-dd'); } catch(e) {}
+  }
+  const dmyMatch = disp.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmyMatch) {
+    const p1 = Number(dmyMatch[1]), p2 = Number(dmyMatch[2]), yr = dmyMatch[3];
+    const day = (p2 > 12) ? p2 : p1;
+    const mon = (p2 > 12) ? p1 : p2;
+    return yr + '-' + String(mon).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+  }
+  if (rawVal) {
+    try {
+      const parsed = new Date(rawVal);
+      if (!isNaN(parsed.getTime())) return Utilities.formatDate(parsed, CFG.TZ, 'yyyy-MM-dd');
+    } catch(e) {}
+  }
+  return '';
+}
+
+/**
+ * Bulletproof parser for Sheet time values (handles 24h "15:52:41", 12h "9:45:00 AM", "3:52 PM", Date objects).
+ */
+function parseSheetTimeHHMM_(rawVal, dispVal) {
+  const s = String(dispVal || rawVal || '').trim().toUpperCase();
+  const m = s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/);
+  if (m) {
+    let hh = Number(m[1]);
+    const mm = Number(m[2]);
+    const ap = m[3] || '';
+    if (ap === 'PM' && hh < 12) hh += 12;
+    else if (ap === 'AM' && hh === 12) hh = 0;
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) return hh * 100 + mm;
+  }
+  return 930;
+}
+
+/**
+ * Audits all open Intraday trades like a real broker MIS engine:
+ * - Tracks 5-minute candle trajectory forward from Signal Time (SL -> Trailing T1 -> T2)
+ * - Updates live MTM price & P&L while OPEN during market hours
+ * - Mandatory Broker MIS Auto Square-Off at 03:15 PM IST (15:15) on current bar/EOD price
+ * - Checks ^NSEI calendar to distinguish real Market Holidays/Weekends from missing 5m bars (with 1D daily close fallback)
  */
 function auditIntradayBacktest() {
   const sh = sheet_('INTRADAY_BACKTEST');
@@ -5023,11 +5095,11 @@ function auditIntradayBacktest() {
     return;
   }
 
-  notifyUser_('Auditing ' + openIndices.length + ' open intraday trades against 5-minute candle paths...', 'Intraday Audit');
+  notifyUser_('Auditing ' + openIndices.length + ' open intraday trades (5M path + 03:15 PM MIS Square-Off)...', 'Intraday Audit');
 
-  // Pre-fetch 5m bars ONCE per unique symbol in parallel batches (avoids slow sequential requests & timeouts)
-  const uniqueSymbols = [];
-  const seenSyms = new Set();
+  // Pre-fetch 5m bars ONCE per unique symbol + ^NSEI market calendar in parallel batches
+  const uniqueSymbols = ['^NSEI'];
+  const seenSyms = new Set(['^NSEI']);
   openIndices.forEach(idx => {
     const sym = String(rows[idx][3] || '').trim().toUpperCase();
     if (sym && !seenSyms.has(sym)) {
@@ -5040,11 +5112,14 @@ function auditIntradayBacktest() {
   const batchSize = 15;
   for (let b = 0; b < uniqueSymbols.length; b += batchSize) {
     const chunk = uniqueSymbols.slice(b, b + batchSize);
-    const reqs = chunk.map(sym => ({
-      url: CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(sym, 'NSE')) + '?interval=5m&range=15d',
-      muteHttpExceptions: true,
-      headers: { 'User-Agent': 'Mozilla/5.0' }
-    }));
+    const reqs = chunk.map(sym => {
+      const yTick = (sym === '^NSEI') ? '^NSEI' : defaultYahooTicker_(sym, 'NSE');
+      return {
+        url: CFG.YAHOO_BASE + encodeURIComponent(yTick) + '?interval=5m&range=15d',
+        muteHttpExceptions: true,
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      };
+    });
     let resps = [];
     try { resps = UrlFetchApp.fetchAll(reqs); } catch(e) {
       resps = reqs.map(rq => { try { return UrlFetchApp.fetch(rq.url, rq); } catch(err) { return null; } });
@@ -5085,6 +5160,38 @@ function auditIntradayBacktest() {
     });
   }
 
+  const niftyCalendar = symbolBarsByDate['^NSEI'] || {};
+  const hasNiftyCalendar = Object.keys(niftyCalendar).length > 0;
+  const dailyCloseCache = {};
+
+  const fetchDailyFallbackBar = (sym, targetDate) => {
+    if (!dailyCloseCache[sym]) {
+      dailyCloseCache[sym] = {};
+      try {
+        const resp = UrlFetchApp.fetch(CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(sym, 'NSE')) + '?interval=1d&range=1mo', {
+          muteHttpExceptions: true,
+          headers: { 'User-Agent': 'Mozilla/5.0' }
+        });
+        if (resp && resp.getResponseCode() === 200) {
+          const j = JSON.parse(resp.getContentText());
+          if (j.chart && j.chart.result && j.chart.result[0]) {
+            const r0 = j.chart.result[0];
+            const q0 = r0.indicators.quote[0];
+            const ts0 = r0.timestamp || [];
+            for (let x = 0; x < ts0.length; x++) {
+              const d0 = Utilities.formatDate(new Date(ts0[x] * 1000), CFG.TZ, 'yyyy-MM-dd');
+              const c0 = Number((q0.close || [])[x]);
+              if (isFinite(c0) && c0 > 0) {
+                dailyCloseCache[sym][d0] = { c: c0, h: Number((q0.high || [])[x]) || c0, l: Number((q0.low || [])[x]) || c0 };
+              }
+            }
+          }
+        }
+      } catch(e) {}
+    }
+    return dailyCloseCache[sym][targetDate] || null;
+  };
+
   let updatedCount = 0;
   let closedCount = 0;
   let voidCount = 0;
@@ -5093,16 +5200,8 @@ function auditIntradayBacktest() {
     const r = rows[idx];
     const dr = dispRows[idx] || [];
 
-    // Use exact display strings first so 1899 time-cell timezone shifts never corrupt Signal Time!
-    let logDateStr = String(dr[1] || '').trim().slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(logDateStr)) {
-      try {
-        logDateStr = (r[1] instanceof Date) ? Utilities.formatDate(r[1], CFG.TZ, 'yyyy-MM-dd') : String(r[1] || '').trim().slice(0, 10);
-      } catch(e) {}
-    }
-
-    const dispTime = String(dr[2] || '09:30').replace(/:/g, '').trim().slice(0, 4);
-    const sigTimeNum = /^\d{3,4}$/.test(dispTime) ? Number(dispTime) : 930;
+    const logDateStr = parseSheetDateYMD_(r[1], dr[1]);
+    const sigTimeNum = parseSheetTimeHHMM_(r[2], dr[2]);
 
     const symbol = String(r[3] || '').trim().toUpperCase();
     const signalStr = String(r[7] || '').toUpperCase();
@@ -5124,10 +5223,64 @@ function auditIntradayBacktest() {
       return;
     }
 
-    const byDate = symbolBarsByDate[symbol];
-    if (!byDate) {
-      // Could not fetch Yahoo chart; if from older day > 14 days ago, void cleanly
-      if (logDateStr < todayStr) {
+    const dow = new Date(logDateStr + 'T12:00:00Z').getUTCDay();
+    const isWeekend = (dow === 0 || dow === 6);
+    const marketWasOpenDay = !isWeekend && (!hasNiftyCalendar || !!niftyCalendar[logDateStr] || logDateStr === todayStr);
+
+    if (isWeekend || (hasNiftyCalendar && !niftyCalendar[logDateStr] && logDateStr < todayStr)) {
+      r[15] = 'VOID';
+      r[16] = 'MARKET CLOSED (WEEKEND / HOLIDAY)';
+      r[17] = round_(entry, 2);
+      r[18] = 'N/A';
+      r[19] = 0;
+      r[20] = 0;
+      r[21] = 'VOID';
+      r[22] = 'Auto-closed: NSE market was closed on ' + logDateStr;
+      updatedCount++;
+      voidCount++;
+      return;
+    }
+
+    const byDate = symbolBarsByDate[symbol] || {};
+    const dayBars = byDate[logDateStr] || [];
+    const forwardBars = dayBars.filter(bar => bar.timeNum >= Math.max(930, sigTimeNum));
+
+    if (forwardBars.length < 1) {
+      // Check if logged strictly after 15:15 market square-off cutoff on a closed day
+      if (sigTimeNum >= 1515 && (logDateStr < todayStr || nowTimeNum >= 1530)) {
+        r[15] = 'VOID';
+        r[16] = 'POST-MARKET LOG (AFTER 15:15 CLOSE)';
+        r[17] = round_(entry, 2);
+        r[18] = 'N/A';
+        r[19] = 0;
+        r[20] = 0;
+        r[21] = 'VOID';
+        r[22] = 'Auto-closed invalid post-market log (logged at ' + sigTimeNum + ' IST)';
+        updatedCount++;
+        voidCount++;
+        return;
+      }
+
+      // Past open trading day or past EOD today where 5m data missed: resolve via 1D Daily Close so row NEVER stays stuck OPEN!
+      if (marketWasOpenDay && (logDateStr < todayStr || nowTimeNum >= 1525)) {
+        const dBar = fetchDailyFallbackBar(symbol, logDateStr);
+        if (dBar) {
+          const diff = isShort ? (entry - dBar.c) : (dBar.c - entry);
+          const relR = round_(diff / initialRisk, 2);
+          const relPnl = Math.round(qty * diff);
+          const res = relPnl > 0 ? 'WIN' : (relPnl < 0 ? 'LOSS' : 'BREAKEVEN');
+          r[15] = 'CLOSED';
+          r[16] = 'MIS AUTO SQUARE-OFF (EOD CLOSE)';
+          r[17] = round_(dBar.c, 2);
+          r[18] = '15:15';
+          r[19] = relR;
+          r[20] = relPnl;
+          r[21] = res;
+          r[22] = 'Broker EOD Square-Off @ ₹' + round_(dBar.c, 2) + ' (' + (relR >= 0 ? '+' : '') + relR + 'R)';
+          updatedCount++;
+          closedCount++;
+          return;
+        }
         const ageDays = (new Date(todayStr).getTime() - new Date(logDateStr).getTime()) / 86400000;
         if (ageDays > 14) {
           r[15] = 'VOID';
@@ -5136,28 +5289,6 @@ function auditIntradayBacktest() {
           updatedCount++;
           voidCount++;
         }
-      }
-      return;
-    }
-
-    const dayBars = byDate[logDateStr] || [];
-    const forwardBars = dayBars.filter(bar => bar.timeNum >= Math.max(930, sigTimeNum));
-
-    if (forwardBars.length < 1) {
-      if (logDateStr < todayStr || nowTimeNum >= 1530) {
-        const voidReason = (dayBars.length === 0)
-          ? 'MARKET CLOSED (WEEKEND / HOLIDAY)'
-          : 'POST-MARKET LOG (AFTER 15:30 CLOSE)';
-        r[15] = 'VOID';
-        r[16] = voidReason;
-        r[17] = round_(entry, 2);
-        r[18] = 'N/A';
-        r[19] = 0;
-        r[20] = 0;
-        r[21] = 'VOID';
-        r[22] = 'Auto-closed invalid session entry: ' + voidReason;
-        updatedCount++;
-        voidCount++;
       }
       return;
     }
@@ -5174,6 +5305,25 @@ function auditIntradayBacktest() {
       const bar = forwardBars[b];
 
       if (!isShort) {
+        // Conservative sequencing: check active SL BEFORE promoting SL on Target 1
+        if (bar.l <= stopLoss) {
+          if (isTarget1Hit) {
+            outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
+            exitPrice = stopLoss;
+            exitTime = bar.timeStr;
+            realizedR = round_((stopLoss - entry) / initialRisk, 2);
+            realizedPnl = Math.round(qty * (0.5 * (target1 - entry) + 0.5 * (stopLoss - entry)));
+            result = 'WIN';
+          } else {
+            outcomeType = 'STOP LOSS HIT';
+            exitPrice = stopLoss;
+            exitTime = bar.timeStr;
+            realizedR = -1.0;
+            realizedPnl = -Math.round(qty * initialRisk);
+            result = 'LOSS';
+          }
+          break;
+        }
         if (bar.h >= target1 && !isTarget1Hit) {
           isTarget1Hit = true;
           stopLoss = Math.max(stopLoss, entry + (0.1 * initialRisk));
@@ -5187,13 +5337,14 @@ function auditIntradayBacktest() {
           result = 'WIN';
           break;
         }
-        if (bar.l <= stopLoss) {
+      } else {
+        if (bar.h >= stopLoss) {
           if (isTarget1Hit) {
             outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
             exitPrice = stopLoss;
             exitTime = bar.timeStr;
-            realizedR = 1.0;
-            realizedPnl = Math.round(qty * (0.5 * (target1 - entry) + 0.5 * (stopLoss - entry)));
+            realizedR = round_((entry - stopLoss) / initialRisk, 2);
+            realizedPnl = Math.round(qty * (0.5 * (entry - target1) + 0.5 * (entry - stopLoss)));
             result = 'WIN';
           } else {
             outcomeType = 'STOP LOSS HIT';
@@ -5205,7 +5356,6 @@ function auditIntradayBacktest() {
           }
           break;
         }
-      } else {
         if (bar.l <= target1 && !isTarget1Hit) {
           isTarget1Hit = true;
           stopLoss = Math.min(stopLoss, entry - (0.1 * initialRisk));
@@ -5219,29 +5369,11 @@ function auditIntradayBacktest() {
           result = 'WIN';
           break;
         }
-        if (bar.h >= stopLoss) {
-          if (isTarget1Hit) {
-            outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
-            exitPrice = stopLoss;
-            exitTime = bar.timeStr;
-            realizedR = 1.0;
-            realizedPnl = Math.round(qty * (0.5 * (entry - target1) + 0.5 * (entry - stopLoss)));
-            result = 'WIN';
-          } else {
-            outcomeType = 'STOP LOSS HIT';
-            exitPrice = stopLoss;
-            exitTime = bar.timeStr;
-            realizedR = -1.0;
-            realizedPnl = -Math.round(qty * initialRisk);
-            result = 'LOSS';
-          }
-          break;
-        }
       }
 
-      // Mandatory EOD Square-off at 03:15 PM (15:15+) OR last bar once clock >= 15:15 OR any past trading day
+      // Mandatory Broker MIS Auto Square-Off at 03:15 PM (15:15+) OR last session bar for past days / >= 15:15 today
       if (bar.timeNum >= 1515 || (b === forwardBars.length - 1 && (logDateStr < todayStr || nowTimeNum >= 1515))) {
-        outcomeType = 'EOD EXIT (03:15 PM)';
+        outcomeType = isTarget1Hit ? 'T1 HIT + MIS SQUARE-OFF (03:15 PM)' : 'MIS AUTO SQUARE-OFF (03:15 PM)';
         exitPrice = bar.c;
         exitTime = bar.timeStr;
         const diff = isShort ? (entry - bar.c) : (bar.c - entry);
@@ -5260,12 +5392,11 @@ function auditIntradayBacktest() {
       r[19] = realizedR;
       r[20] = realizedPnl;
       r[21] = result;
-      r[22] = 'Audited at ' + exitTime + ' | Outcome: ' + outcomeType + ' (' + (realizedR >= 0 ? '+' : '') + realizedR + 'R)';
+      r[22] = 'Executed @ ' + exitTime + ' | ' + outcomeType + ' (' + (realizedR >= 0 ? '+' : '') + realizedR + 'R)';
       updatedCount++;
       closedCount++;
 
       if (logDateStr === todayStr) {
-        // Dispatch Closed Telegram Alert only for today's live trades (prevents backlog flood)
         try {
           dispatchIntradayClosedAlert_({
             symbol: symbol,
@@ -5286,6 +5417,20 @@ function auditIntradayBacktest() {
           log_('WARN', 'auditIntradayBacktest', 'Closed alert error: ' + tgErr.message);
         }
       }
+    } else if (logDateStr === todayStr && forwardBars.length > 0) {
+      // Trade still OPEN before 15:15 IST -> update live MTM price & unrealized P&L just like a live broker position!
+      const lastBar = forwardBars[forwardBars.length - 1];
+      const liveDiff = isShort ? (entry - lastBar.c) : (lastBar.c - entry);
+      const liveR = round_(liveDiff / initialRisk, 2);
+      const livePnl = Math.round(qty * liveDiff);
+      r[16] = isTarget1Hit ? 'T1 HIT — TRAILING BE (LIVE)' : 'LIVE TRACKING (MTM)';
+      r[17] = round_(lastBar.c, 2);
+      r[18] = lastBar.timeStr;
+      r[19] = liveR;
+      r[20] = livePnl;
+      r[21] = 'PENDING';
+      r[22] = 'Live MTM @ ' + lastBar.timeStr + ' (' + (livePnl >= 0 ? '+₹' : '-₹') + Math.abs(livePnl) + ') | Auto MIS Square-Off @ 03:15 PM';
+      updatedCount++;
     }
   });
 
@@ -5308,26 +5453,27 @@ function syncTodayFoundFromBacktestRows_(rows, dispRows, todayStr) {
   const updates = {};
   (rows || []).forEach((r, idx) => {
     const dr = (dispRows && dispRows[idx]) ? dispRows[idx] : [];
-    let logDateStr = String(dr[1] || '').trim().slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(logDateStr) && r[1]) {
-      try { logDateStr = Utilities.formatDate(new Date(r[1]), CFG.TZ, 'yyyy-MM-dd'); } catch(e) {}
-    }
+    const logDateStr = parseSheetDateYMD_(r[1], dr[1]);
     if (logDateStr !== targetDate) return;
     const status = String(r[15] || '').trim().toUpperCase();
-    if (status.indexOf('CLOSED') < 0 && status !== 'VOID') return;
-
+    const outcomeType = String(r[16] || '').trim();
     const sym = String(r[3] || '').trim().toUpperCase();
     if (!sym) return;
+
     if (status === 'VOID') {
-      updates[sym] = '⚪ VOID (' + (r[16] || 'INVALID') + ')';
+      updates[sym] = '⚪ VOID (' + (outcomeType || 'INVALID') + ')';
       return;
     }
     const pnl = parseFloat(String(r[20] === undefined ? '0' : r[20]).replace(/[^0-9.-]/g, '')) || 0;
-    const res = String(r[21] || '').trim().toUpperCase();
-    const outcomeType = String(r[16] || 'CLOSED').trim();
     const fmtPnl = (pnl > 0 ? '+₹' : (pnl < 0 ? '-₹' : '₹')) + Math.abs(Math.round(pnl));
-    const icon = (res === 'WIN' || pnl > 0) ? '🎯 ' : ((res === 'LOSS' || pnl < 0) ? '🛑 ' : '⚪ ');
-    updates[sym] = icon + outcomeType + ' (' + fmtPnl + ')';
+
+    if (status.indexOf('CLOSED') >= 0) {
+      const res = String(r[21] || '').trim().toUpperCase();
+      const icon = (res === 'WIN' || pnl > 0) ? '🎯 ' : ((res === 'LOSS' || pnl < 0) ? '🛑 ' : '⚪ ');
+      updates[sym] = icon + (outcomeType || 'CLOSED') + ' (' + fmtPnl + ')';
+    } else if (status.indexOf('OPEN') >= 0 && (outcomeType.toUpperCase().indexOf('LIVE') >= 0 || outcomeType.toUpperCase().indexOf('TRAILING') >= 0)) {
+      updates[sym] = '🔵 ' + outcomeType + ' (' + fmtPnl + ')';
+    }
   });
 
   if (!Object.keys(updates).length) return;
