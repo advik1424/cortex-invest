@@ -4285,6 +4285,14 @@ function installTriggers() {
     .nearMinute(50)
     .create();
 
+  // 2b. Intraday Same-Day EOD Backtest Audit & Square-off (03:25 PM IST Weekdays)
+  ScriptApp.newTrigger('scheduledIntradayEodAudit')
+    .timeBased()
+    .everyDays(1)
+    .atHour(15)
+    .nearMinute(25)
+    .create();
+
   // 3. Trade Outcomes & Realized P&L Tracker (04:15 PM IST Weekdays)
   ScriptApp.newTrigger('scheduledTradeTracker')
     .timeBased()
@@ -4633,6 +4641,7 @@ function auditIntradayBacktest() {
   notifyUser_('Auditing ' + openIndices.length + ' open intraday trades against 5-minute candle paths...', 'Intraday Audit');
   let updatedCount = 0;
   const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const nowTimeNum = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
   const todayFoundUpdates = {};
 
   openIndices.forEach(idx => {
@@ -4643,8 +4652,15 @@ function auditIntradayBacktest() {
     } catch(e) {
       logDateStr = String(r[1] || '').trim().slice(0, 10);
     }
-    const rawSigTime = String(r[2] || '09:30').replace(/:/g, '').slice(0, 4);
-    const sigTimeNum = Number(rawSigTime) || 930;
+    let sigTimeNum = 930;
+    try {
+      if (r[2] instanceof Date) {
+        sigTimeNum = Number(Utilities.formatDate(r[2], CFG.TZ, 'HHmm')) || 930;
+      } else {
+        const rawSigTime = String(r[2] || '09:30').replace(/:/g, '').trim().slice(0, 4);
+        sigTimeNum = Number(rawSigTime) || 930;
+      }
+    } catch(e) {}
 
     const symbol = String(r[3]).trim().toUpperCase();
     const signalStr = String(r[7] || '').toUpperCase();
@@ -4795,15 +4811,15 @@ function auditIntradayBacktest() {
           }
         }
 
-        // Only close as EOD if 03:15 PM (15:15) reached OR if trade is from a past day
-        if (bar.timeNum >= 1515 || (logDateStr < todayStr && b === forwardBars.length - 1)) {
+        // Same-day mandatory square-off at 03:15 PM (15:15+) OR if clock >= 15:15 on trade day OR past trading day
+        if (bar.timeNum >= 1515 || (b === forwardBars.length - 1 && (logDateStr < todayStr || nowTimeNum >= 1515))) {
           outcomeType = 'EOD EXIT (03:15 PM)';
           exitPrice = bar.c;
           exitTime = bar.timeStr;
           const diff = isShort ? (entry - bar.c) : (bar.c - entry);
           realizedR = round_(diff / initialRisk, 2);
           realizedPnl = Math.round(qty * diff);
-          result = realizedR >= 0.2 ? 'WIN' : (realizedR <= -0.2 ? 'LOSS' : 'BREAKEVEN');
+          result = realizedPnl > 0 ? 'WIN' : (realizedPnl < 0 ? 'LOSS' : 'BREAKEVEN');
           break;
         }
       }
