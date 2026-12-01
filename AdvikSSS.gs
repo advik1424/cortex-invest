@@ -2134,6 +2134,10 @@ function writeLongTermDashboard_(results) {
   }
 }
 
+function refreshLongTermDashboard() {
+  startLongTermScan();
+}
+
 /* ==========================================================================
    MODULE 4: INSTITUTIONAL WEALTH & PORTFOLIO HEALTH ENGINE (LT_PORTFOLIO)
    ========================================================================== */
@@ -3321,8 +3325,8 @@ function finalizeDailyScan_() {
         tradeRiskAmt = Math.round(tradeQty * perShareRisk);
       }
 
-      const isBullishRsi = rsiVal >= 45 && rsiVal <= 70;
-      const isSolidScore = scoreVal >= minScoreCutoff;
+      const isBullishRsi = rsiVal >= 44 && rsiVal <= 72;
+      const isSolidScore = scoreVal >= (isBearRegime ? minScoreTheme : 64);
       const isEarningsRisk = Boolean(earningsMap[x.symbol]);
 
       if (isEarningsRisk) {
@@ -4188,7 +4192,10 @@ function stopScanTriggers_() {
 
 function clearScanProperties_() {
   const props = PropertiesService.getScriptProperties();
-  ['SCAN_MODE', 'SCAN_CURSOR', 'SCAN_TOTAL', 'SCAN_STARTED', 'SCAN_BENCHMARK'].forEach(k => props.deleteProperty(k));
+  [
+    'SCAN_MODE', 'SCAN_CURSOR', 'SCAN_TOTAL', 'SCAN_STARTED', 'SCAN_BENCHMARK',
+    'SCAN_REGIME', 'SCAN_POSITION_SCALE', 'SCAN_SCORE_THRESHOLD', 'SCAN_BENCHMARK_CLOSE', 'SCAN_BENCHMARK_SMA200'
+  ].forEach(k => props.deleteProperty(k));
 }
 
 function yahooRequest_(ticker) {
@@ -4549,24 +4556,7 @@ function sheet_(key) {
 }
 
 function _legacySheet_(key) {
-  const aliasMap = {
-    UNIVERSE: 'STOCK_UNIVERSE', MAP: 'SECTOR_MAPPING', MARKET: 'MARKET_DATA',
-    WEEKLY: 'WEEKLY_SECTORS', DAILY: 'DAILY_SIGNALS', HISTORY: 'TRADE_HISTORY',
-    SETTINGS: 'SETTINGS', LOGS: 'SYSTEM_LOGS', CACHE: 'SCAN_CACHE',
-    DASHBOARD: 'DASHBOARD', LT_DASHBOARD: 'LT_DASHBOARD', LT_PORTFOLIO: 'LT_PORTFOLIO',
-    INTRADAY: 'INTRADAY_DASHBOARD', INTRADAY_DASHBOARD: 'INTRADAY_DASHBOARD', PERFORMANCE: 'PERFORMANCE_DASHBOARD', PERFORMANCE_DASHBOARD: 'PERFORMANCE_DASHBOARD', INTRADAY_BACKTEST: 'INTRADAY_BACKTEST', SWING_BACKTEST: 'SWING_BACKTEST'
-  };
-  const targetName = CFG.SHEETS[key] || aliasMap[key] || key;
-  let sh = ss.getSheetByName(targetName);
-  if (!sh) {
-    sh = ss.insertSheet(targetName);
-    if (HEADERS[targetName] && targetName !== 'DASHBOARD' && targetName !== 'LT_DASHBOARD' && targetName !== 'LT_PORTFOLIO' && targetName !== 'INTRADAY_DASHBOARD') {
-      sh.getRange(1, 1, 1, HEADERS[targetName].length).setValues([HEADERS[targetName]]);
-      sh.setFrozenRows(1);
-      sh.getRange(1, 1, 1, HEADERS[targetName].length).setFontWeight('bold').setBackground('#173B5E').setFontColor('#FFFFFF');
-    }
-  }
-  return sh;
+  return sheet_(key);
 }
 
 function log_(level, fn, msg) {
@@ -6510,7 +6500,7 @@ function ensureAlertSettingsExist_() {
   if (existingKeys.indexOf('INTRADAY_MIN_ALERT_SCORE') === -1) {
     newRows.push(['INTRADAY_MIN_ALERT_SCORE', 75, 'Minimum setup score (75-100) required to trigger instant push alert']);
   }
-  if (existingKeys.indexOf('PORTFOLIO_CRASH_ALERT_PCT', -3.0) === -1) {
+  if (existingKeys.indexOf('PORTFOLIO_CRASH_ALERT_PCT') === -1) {
     newRows.push(['PORTFOLIO_CRASH_ALERT_PCT', -3.0, 'Sudden drop % threshold to trigger Portfolio Emergency Alert']);
   }
   if (existingKeys.indexOf('WHATSAPP_PHONE') === -1) {
