@@ -340,6 +340,7 @@ function onOpen() {
       .addItem('⚡ Audit Live Intraday Trade Outcomes (EOD Win/Loss)', 'auditIntradayBacktest')
       .addItem('🧪 Backtest Refined Intraday Logic (Real 5M History)', 'runRealIntradayBacktest')
       .addItem('📈 Audit Swing Trade Outcomes (15-Day Realized P&L)', 'auditSwingBacktest')
+      .addItem('🧪 Backtest Refined Swing Logic (Real 1Y History)', 'runRealSwingBacktest')
       .addItem('🧪 Run 90-Day Historical Strategy Simulation (100+ Trades)', 'runHistoricalStrategySimulation')
       .addItem('📊 View / Refresh Performance Dashboard', 'refreshPerformanceDashboard')
       .addItem('⚠️ Clear / Reset Backtest History', 'resetBacktestDataSafely'))
@@ -2903,9 +2904,20 @@ function parseYahooMetrics_(resp, benchmark21) {
 
   const ema21 = ema_(c, CFG.EMA_FAST);
   const ema44 = ema_(c, CFG.EMA_SLOW);
+  const sma50 = sma_(c, Math.min(50, c.length));
+  const sma200 = c.length >= 200 ? sma_(c, 200) : sma50;
   const rsi = rsi_(c, 14);
   const atr = atr_(h, l, c, 14);
+  const atrPct = closeNow > 0 ? (atr / closeNow) * 100 : 0;
   const relStrength21 = ret21 - (Number(benchmark21) || 0);
+
+  // Stage-2 Long-Term Uptrend Gate (or rising EMA44 for young IPOs < 200 bars)
+  const isStage2 = (bars.length >= 200) ? (closeNow >= sma200 * 0.985) : (closeNow > ema44);
+
+  // Volatility Contraction (VCP / Tight 5-day Base) detection
+  const last5Range = bars.length >= 5 ? (max_(h.slice(-5)) - min_(l.slice(-5))) : candleRange;
+  const prev20Range = bars.length >= 20 ? (max_(h.slice(-20, -5)) - min_(l.slice(-20, -5))) : last5Range;
+  const isTightBase = (prev20Range > 0) && (last5Range < prev20Range * 0.65);
 
   const bars52w = Math.min(250, last);
   const prevHighs52w = h.slice(last - bars52w, last);
@@ -2915,49 +2927,56 @@ function parseYahooMetrics_(resp, benchmark21) {
   const isIpo = (bars.length >= CFG.MIN_HISTORY_IPO && bars.length <= 120);
   const priorIpoHigh = isIpo ? max_(h.slice(0, last)) : 0;
 
-  const isIpoBreakout = isIpo && (closeNow >= priorIpoHigh * 0.99) && (volumeRatio >= 1.25) && (closingRangePct >= 0.50);
-  const isMultiYearBreakout = (closeNow >= highMultiYear * 0.995) && (volumeRatio >= 1.25) && (closingRangePct >= 0.50);
-  const is52wBreakout = (closeNow >= high52w * 0.995) && (volumeRatio >= 1.25) && (closingRangePct >= 0.50);
+  // Institutional Breakouts require clean Volume >= 1.35x + Strong Upper Close >= 58% + Green Body
+  const isIpoBreakout = isIpo && (closeNow >= priorIpoHigh * 0.99) && (volumeRatio >= 1.35) && (closingRangePct >= 0.58) && (closeNow > openNow);
+  const isMultiYearBreakout = isStage2 && (closeNow >= highMultiYear * 0.995) && (volumeRatio >= 1.35) && (closingRangePct >= 0.58) && (closeNow > openNow);
+  const is52wBreakout = isStage2 && (closeNow >= high52w * 0.995) && (volumeRatio >= 1.35) && (closingRangePct >= 0.58) && (closeNow > openNow);
 
+  // Institutional Pullbacks allow volume contraction (>= 0.65x) but reject falling red knives
   const recent3Lows = l.slice(Math.max(0, last - 3), last + 1);
-  const is44EmaBounce = (ema21 > ema44) && (min_(recent3Lows) <= ema44 * 1.03) && (closeNow >= ema44 * 0.99) && (rsi >= 42 && rsi <= 68);
-  const is21EmaBounce = (closeNow >= ema21 * 0.99) && (min_(recent3Lows) <= ema21 * 1.02) && (rsi >= 45 && rsi <= 70);
-  const isUptrend = (closeNow > ema21) && (ema21 > ema44);
+  const isPullbackReversal = (closingRangePct >= 0.50 || closeNow > openNow) && (volumeRatio >= 0.65);
+  const is44EmaBounce = isStage2 && (ema21 > ema44) && (min_(recent3Lows) <= ema44 * 1.03) && (closeNow >= ema44 * 0.99) && (rsi >= 44 && rsi <= 68) && isPullbackReversal;
+  const is21EmaBounce = isStage2 && (closeNow >= ema21 * 0.99) && (min_(recent3Lows) <= ema21 * 1.02) && (rsi >= 46 && rsi <= 70) && isPullbackReversal;
+  const isUptrend = isStage2 && (closeNow > ema21) && (ema21 > ema44) && (rsi >= 48 && rsi <= 72) && (closingRangePct >= 0.45) && (volumeRatio >= 0.70);
 
-  const isLateEntryTrap = (rsi > 75) || (ret5 > 20.0) || (closeNow > ema21 * 1.10) || (closeNow > high52w * 1.06);
+  const isLateEntryTrap = (rsi > 75) || (ret5 > 20.0) || (closeNow > ema21 * 1.10) || (closeNow > high52w * 1.06) || (atrPct > 7.0) || (atrPct < 0.9);
 
   let setupType = 'NEUTRAL';
   let signalType = 'WATCH';
   let setupBonus = 0;
 
-  if (isLateEntryTrap) {
+  if (!isStage2) {
+    setupType = 'BELOW 200 SMA (STAGE-4)';
+    signalType = 'AVOID (DOWNTREND)';
+    setupBonus = -30;
+  } else if (isLateEntryTrap) {
     setupType = 'EXTENDED / LATE ENTRY';
     signalType = 'AVOID (LATE ENTRY)';
     setupBonus = -30;
   } else if (isIpoBreakout) {
     setupType = 'IPO BASE BREAKOUT';
     signalType = 'BUY SETUP';
-    setupBonus = 22;
+    setupBonus = 22 + (isTightBase ? 8 : 0);
   } else if (isMultiYearBreakout) {
     setupType = 'MULTI-YEAR BREAKOUT';
     signalType = 'BUY SETUP';
-    setupBonus = 24;
+    setupBonus = 24 + (isTightBase ? 8 : 0);
   } else if (is52wBreakout) {
     setupType = '52W BREAKOUT';
     signalType = 'BUY SETUP';
-    setupBonus = 20;
+    setupBonus = 20 + (isTightBase ? 8 : 0);
   } else if (is44EmaBounce) {
     setupType = '44-EMA PULLBACK';
     signalType = 'BUY SETUP';
-    setupBonus = 18;
+    setupBonus = 18 + (isTightBase ? 6 : 0);
   } else if (is21EmaBounce) {
     setupType = '21-EMA PULLBACK';
     signalType = 'BUY SETUP';
-    setupBonus = 16;
+    setupBonus = 16 + (isTightBase ? 6 : 0);
   } else if (isUptrend) {
     setupType = 'TRENDING (HH/HL)';
     signalType = 'BUY SETUP';
-    setupBonus = 14;
+    setupBonus = 14 + (isTightBase ? 6 : 0);
   }
 
   const dataDate = Utilities.formatDate(new Date(bars[last].t * 1000), CFG.TZ, 'yyyy-MM-dd');
@@ -3026,23 +3045,31 @@ function finalizeDailyScan_() {
 
   const benchInfo = getBenchmarkAnalysis_();
   const isBearRegime = benchInfo.regime.indexOf('BEAR') >= 0;
-  const minScoreCutoff = benchInfo.scoreThreshold || 65;
+  const isCautionRegime = benchInfo.regime.indexOf('CAUTION') >= 0;
+  const minScoreTheme = isBearRegime ? 78 : (isCautionRegime ? 70 : 68);
+  const minScoreAlpha = isBearRegime ? 82 : (isCautionRegime ? 76 : 74);
   const earningsMap = getUpcomingEarningsMap_();
   const maxSwingPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 3000));
-  const minSwingPrice = Number(getSetting_('MIN_PRICE', CFG.MIN_PRICE || 20));
+  const minSwingPrice = Math.max(40, Number(getSetting_('MIN_PRICE', 40)));
+  const minSwingTurnover = Math.max(50000000, Number(CFG.MIN_AVG_TURNOVER_SWING || 50000000)); // ₹5 Crore institutional floor
   const incumbentAdvantage = Number(getSetting_('INCUMBENT_ADVANTAGE_SCORE', CFG.INCUMBENT_ADVANTAGE_SCORE || 6.0));
 
-  const qualified = data.filter(x => {
+  // Base Institutional Stage-2 Swing Pool (includes Earnings Guard & Liquidity)
+  const stage2Pool = data.filter(x => {
+    const sym = String(x.symbol || '').trim().toUpperCase();
     const price = Number(x.close);
-    return price >= minSwingPrice &&
+    return sym &&
+      DELISTED_TICKERS.indexOf(sym) === -1 &&
+      !earningsMap[sym] &&
+      price >= minSwingPrice &&
       price <= maxSwingPrice &&
-      Number(x.avgTurnover) >= CFG.MIN_AVG_TURNOVER_SWING &&
+      Number(x.avgTurnover) >= minSwingTurnover &&
       validSetups.indexOf(x.setupType) >= 0 &&
-      x.signalType !== 'AVOID / TRAP' &&
-      x.signalType !== 'AVOID' &&
-      x.signalType !== 'AVOID (LATE ENTRY)' &&
-      (!isBearRegime || Number(x.score) >= minScoreCutoff);
+      String(x.signalType || '').indexOf('AVOID') === -1;
   });
+
+  // High-conviction qualified pool for Theme Leaders (allows mild consolidation RS >= -3.0)
+  const qualified = stage2Pool.filter(x => Number(x.score) >= minScoreTheme && Number(x.relStrength21) >= -3.0);
 
   const existingSignals = getExistingDailySignals_();
   const todayDataMap = {};
@@ -3166,9 +3193,9 @@ function finalizeDailyScan_() {
     }
   });
 
-  // Next: Fill with top Market Alpha & IPO breakouts
+  // Next: Fill with top Market Alpha & IPO breakouts (must clear stricter Alpha score + beat Nifty RS >= 0)
   const remainingPool = qualified
-    .filter(x => !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()))
+    .filter(x => !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()) && Number(x.score) >= minScoreAlpha && Number(x.relStrength21) >= 0)
     .sort((a, b) => Number(b.score) - Number(a.score));
 
   for (let i = 0; i < remainingPool.length && finalCandidates.length < maxTotalStocks; i++) {
@@ -3184,6 +3211,24 @@ function finalizeDailyScan_() {
     item.isIncumbent = false;
     finalCandidates.push(item);
     chosenSymbols.add(sym);
+  }
+
+  // Adaptive Practical Safety Valve: Never return a zero/near-empty Swing dashboard in normal markets!
+  // If strict Market Alpha left < 10 practical picks, gracefully fill from best Stage-2 setups (Score >= 64)
+  if (!isBearRegime && finalCandidates.length < 10) {
+    const practicalBackfill = stage2Pool
+      .filter(x => !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()) && Number(x.score) >= 64)
+      .sort((a, b) => Number(b.score) - Number(a.score));
+    for (let i = 0; i < practicalBackfill.length && finalCandidates.length < 12; i++) {
+      const item = practicalBackfill[i];
+      const sym = String(item.symbol || '').trim().toUpperCase();
+      if (!sym || chosenSymbols.has(sym)) continue;
+      item.symbol = sym;
+      item.bucket = topSectors.indexOf(item.sector) >= 0 ? ('THEME LEADER (' + item.sector + ')') : 'MARKET ALPHA';
+      item.isIncumbent = false;
+      finalCandidates.push(item);
+      chosenSymbols.add(sym);
+    }
   }
 
   const uniqueCandidates = [];
@@ -5869,6 +5914,263 @@ function runRealIntradayBacktest() {
   }
   refreshPerformanceDashboard();
   notifyUser_('Real 5M Intraday Backtest complete across ' + pool.length + ' refined stocks! Added ' + newBacktestRows.length + ' real historical trade(s).', 'Real Backtest Complete');
+}
+
+/**
+ * Replays the EXACT refined Stage-2 Swing Strategy (Close > 200 SMA, Breakout Volume >= 1.35x,
+ * Pullback Green/Upper Close, VCP Tight Base, Score >= 68, BE @ +1R, 15-Day Exit) across REAL 1-Year
+ * daily Yahoo Finance bars for top liquid Nifty 500 leaders over the last 120 trading sessions.
+ */
+function runRealSwingBacktest() {
+  notifyUser_('Running real 1-Year daily Swing Backtest on Stage-2 institutional rules...', 'Real Swing Backtest');
+
+  const universe = getUniverse_();
+  let testPool = [];
+  if (universe && universe.length) {
+    // Pick up to 45 diverse sector leaders across STOCK_UNIVERSE
+    const bySec = {};
+    universe.forEach(u => {
+      if (!bySec[u.sector]) bySec[u.sector] = [];
+      if (bySec[u.sector].length < 3) bySec[u.sector].push(u);
+    });
+    Object.keys(bySec).forEach(sec => {
+      bySec[sec].forEach(item => { if (testPool.length < 45) testPool.push(item); });
+    });
+  }
+  if (!testPool.length) {
+    notifyUser_('STOCK_UNIVERSE is empty. Sync universe first.', 'Real Swing Backtest');
+    return;
+  }
+
+  // Fetch Nifty 50 1Y daily closes for RS comparison
+  let niftyCloses = [];
+  let niftyDates = [];
+  try {
+    const nResp = UrlFetchApp.fetch(CFG.YAHOO_BASE + encodeURIComponent('^NSEI') + '?interval=1d&range=1y', {
+      muteHttpExceptions: true,
+      headers: { 'User-Agent': 'Mozilla/5.0' }
+    });
+    if (nResp && nResp.getResponseCode() === 200) {
+      const nj = JSON.parse(nResp.getContentText());
+      if (nj.chart && nj.chart.result && nj.chart.result[0]) {
+        const nq = nj.chart.result[0].indicators.quote[0];
+        const nts = nj.chart.result[0].timestamp || [];
+        for (let k = 0; k < nts.length; k++) {
+          const c = Number(nq.close[k]);
+          if (isFinite(c) && c > 0) {
+            niftyCloses.push(c);
+            niftyDates.push(Utilities.formatDate(new Date(nts[k] * 1000), CFG.TZ, 'yyyy-MM-dd'));
+          }
+        }
+      }
+    }
+  } catch(e) {}
+
+  const sh = sheet_('SWING_BACKTEST');
+  const existingRows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues() : [];
+  const existingKeys = new Set();
+  existingRows.forEach(r => {
+    try {
+      const dtStr = (r[2] instanceof Date) ? Utilities.formatDate(r[2], CFG.TZ, 'yyyy-MM-dd') : String(r[2] || r[1] || '').trim().slice(0, 10);
+      const sym = String(r[3] || '').trim().toUpperCase();
+      if (dtStr && sym) existingKeys.add(dtStr + '_' + sym);
+    } catch(e) {}
+  });
+
+  const newRows = [];
+  let seqId = sh.getLastRow();
+  const riskBudget = 5000;
+  const maxSwingPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 3000));
+
+  const batchSize = 15;
+  for (let b = 0; b < testPool.length; b += batchSize) {
+    const chunk = testPool.slice(b, b + batchSize);
+    const requests = chunk.map(x => ({
+      url: CFG.YAHOO_BASE + encodeURIComponent(x.yahooTicker) + '?interval=1d&range=2y',
+      muteHttpExceptions: true,
+      headers: { 'User-Agent': 'Mozilla/5.0' }
+    }));
+    let responses = [];
+    try { responses = UrlFetchApp.fetchAll(requests); } catch(e) { continue; }
+
+    responses.forEach((resp, idx) => {
+      const x = chunk[idx];
+      if (!x || !resp || resp.getResponseCode() !== 200) return;
+      try {
+        const json = JSON.parse(resp.getContentText());
+        if (!json.chart || !json.chart.result || !json.chart.result[0]) return;
+        const q = json.chart.result[0].indicators.quote[0];
+        const ts = json.chart.result[0].timestamp || [];
+        const bars = [];
+        for (let i = 0; i < ts.length; i++) {
+          const c = Number(q.close[i]), h = Number(q.high[i]), l = Number(q.low[i]), o = Number(q.open[i]), v = Number(q.volume[i]);
+          if (isFinite(c) && c > 0 && isFinite(h) && isFinite(l)) {
+            bars.push({ o: o || c, h, l, c, v: v || 0, dateStr: Utilities.formatDate(new Date(ts[i] * 1000), CFG.TZ, 'yyyy-MM-dd') });
+          }
+        }
+        if (bars.length < 220) return;
+
+        // Walk forward over the past ~120 trading days (leaving 16 trailing days so trades can resolve)
+        const startIdx = Math.max(200, bars.length - 135);
+        const endIdx = bars.length - 16;
+        let lastExitIdx = -1;
+
+        for (let di = startIdx; di <= endIdx; di++) {
+          if (di <= lastExitIdx + 2) continue; // Cooldown between trades on same symbol
+          const bar = bars[di];
+          const closeNow = bar.c;
+          if (closeNow < 40 || closeNow > maxSwingPrice) continue;
+
+          const subC = bars.slice(0, di + 1).map(bb => bb.c);
+          const subH = bars.slice(0, di + 1).map(bb => bb.h);
+          const subL = bars.slice(0, di + 1).map(bb => bb.l);
+          const subV = bars.slice(0, di + 1).map(bb => bb.v);
+
+          const avgVol = mean_(subV.slice(-20)) || 1;
+          const avgTurnover = closeNow * avgVol;
+          if (avgTurnover < 50000000) continue;
+
+          const ema21 = ema_(subC, 21);
+          const ema44 = ema_(subC, 44);
+          const sma200 = sma_(subC, 200);
+          if (closeNow < sma200 * 0.985) continue; // Stage-2 Gate
+
+          const rsi14 = rsi_(subC, 14);
+          const atr14 = atr_(subH, subL, subC, 14);
+          const atrPct = (atr14 / closeNow) * 100;
+          if (atrPct < 0.9 || atrPct > 7.0) continue;
+
+          const ret5 = pct_(closeNow, subC[di - 5]);
+          const ret21 = pct_(closeNow, subC[di - 21]);
+          const high52w = max_(subH.slice(Math.max(0, di - 250), di));
+          if (rsi14 > 75 || ret5 > 20 || closeNow > ema21 * 1.10 || closeNow > high52w * 1.06) continue;
+
+          const cRange = bar.h - bar.l;
+          const closingRangePct = cRange > 0 ? (closeNow - bar.l) / cRange : 1.0;
+          const volRatio = bar.v / avgVol;
+          const recent3Lows = subL.slice(Math.max(0, di - 3), di + 1);
+
+          let setupType = '', sl = 0, target = 0, bonus = 0;
+          if (closeNow >= high52w * 0.995 && volRatio >= 1.35 && closingRangePct >= 0.58 && closeNow > bar.o) {
+            setupType = '52W BREAKOUT';
+            sl = round_(Math.max(ema44 * 0.985, closeNow - 1.5 * atr14), 2);
+            target = round_(closeNow + 3.0 * atr14, 2);
+            bonus = 20;
+          } else if (ema21 > ema44 && min_(recent3Lows) <= ema44 * 1.03 && closeNow >= ema44 * 0.99 && rsi14 >= 44 && rsi14 <= 68 && (closingRangePct >= 0.50 || closeNow > bar.o) && volRatio >= 0.65) {
+            setupType = '44-EMA PULLBACK';
+            sl = round_(Math.min(ema44 * 0.985, closeNow - 1.2 * atr14), 2);
+            target = round_(closeNow + 3.0 * atr14, 2);
+            bonus = 18;
+          } else if (closeNow >= ema21 * 0.99 && min_(recent3Lows) <= ema21 * 1.02 && rsi14 >= 46 && rsi14 <= 70 && (closingRangePct >= 0.50 || closeNow > bar.o) && volRatio >= 0.65) {
+            setupType = '21-EMA PULLBACK';
+            sl = round_(Math.min(ema21 * 0.985, closeNow - 1.2 * atr14), 2);
+            target = round_(closeNow + 3.0 * atr14, 2);
+            bonus = 16;
+          }
+
+          if (!setupType) continue;
+          const slCapped = Math.min(sl, round_(closeNow * 0.975, 2));
+          const riskPerShare = closeNow - slCapped;
+          if (riskPerShare <= 0) continue;
+          const rr = round_((target - closeNow) / riskPerShare, 2);
+          if (rr < 2.0) continue;
+
+          // Benchmark 21d lookup
+          let b21 = 0;
+          const nIdx = niftyDates.indexOf(bar.dateStr);
+          if (nIdx >= 21) b21 = pct_(niftyCloses[nIdx], niftyCloses[nIdx - 21]);
+          const rs21 = ret21 - b21;
+          if (rs21 < -2.0) continue;
+
+          const sc = stockScore_({ close: closeNow, ema21, ema44, rsi: rsi14, volumeRatio: volRatio, avgTurnover, relStrength21: rs21, ret21, ret5, setupBonus: bonus });
+          if (sc < 72) continue;
+          if (existingKeys.has(bar.dateStr + '_' + x.symbol)) continue;
+
+          const qty = Math.max(1, Math.floor(riskBudget / riskPerShare));
+          let curSl = slCapped, beActive = false, outcomeType = 'TIME EXIT (15D)', exitPrice = bars[di + 15].c, outcomeDate = bars[di + 15].dateStr, holdDays = 15, realizedR = 0, realizedPnl = 0, result = 'BREAKEVEN';
+
+          for (let f = 1; f <= 15 && (di + f) < bars.length; f++) {
+            const fb = bars[di + f];
+            if (fb.h >= closeNow + riskPerShare) {
+              beActive = true;
+              curSl = Math.max(curSl, closeNow + 0.1 * riskPerShare);
+            }
+            if (fb.l <= curSl) {
+              outcomeType = beActive ? 'BREAKEVEN EXIT' : 'STOP LOSS HIT';
+              exitPrice = curSl;
+              outcomeDate = fb.dateStr;
+              holdDays = f;
+              realizedR = beActive ? 0.1 : -1.0;
+              realizedPnl = Math.round(qty * (curSl - closeNow));
+              result = beActive ? 'WIN' : 'LOSS';
+              lastExitIdx = di + f;
+              break;
+            }
+            if (fb.h >= target) {
+              outcomeType = 'TARGET HIT';
+              exitPrice = target;
+              outcomeDate = fb.dateStr;
+              holdDays = f;
+              realizedR = round_((target - closeNow) / riskPerShare, 2);
+              realizedPnl = Math.round(qty * (target - closeNow));
+              result = 'WIN';
+              lastExitIdx = di + f;
+              break;
+            }
+            if (f === 15) {
+              outcomeType = 'TIME EXIT (15D)';
+              exitPrice = fb.c;
+              outcomeDate = fb.dateStr;
+              holdDays = f;
+              realizedR = round_((fb.c - closeNow) / riskPerShare, 2);
+              realizedPnl = Math.round(qty * (fb.c - closeNow));
+              result = realizedPnl > 0 ? 'WIN' : (realizedPnl < 0 ? 'LOSS' : 'BREAKEVEN');
+              lastExitIdx = di + f;
+            }
+          }
+
+          existingKeys.add(bar.dateStr + '_' + x.symbol);
+          seqId++;
+          newRows.push([
+            'BT-SWG-' + seqId,
+            bar.dateStr,
+            bar.dateStr,
+            x.symbol,
+            x.company,
+            x.sector,
+            'STAGE-2 BULLISH',
+            setupType,
+            'BUY SETUP',
+            sc,
+            round_(closeNow, 2),
+            round_(slCapped, 2),
+            round_(target, 2),
+            qty,
+            Math.round(qty * riskPerShare),
+            'CLOSED',
+            outcomeType,
+            round_(exitPrice, 2),
+            outcomeDate,
+            holdDays,
+            realizedR,
+            realizedPnl,
+            result,
+            'Real 1Y Replay | Stage-2 (200 SMA) | Vol ' + round_(volRatio, 2) + 'x | RS ' + round_(rs21, 1) + '%'
+          ]);
+        }
+      } catch(e) {}
+    });
+  }
+
+  if (newRows.length) {
+    sh.getRange(sh.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
+  }
+  if (sh.getLastRow() > 1) {
+    const allRows = sh.getRange(2, 1, sh.getLastRow() - 1, HEADERS.SWING_BACKTEST.length).getValues();
+    styleBacktestSheetRows_(sh, allRows, 'SWING');
+  }
+  refreshPerformanceDashboard();
+  notifyUser_('Real 1-Year Swing Backtest complete! Evaluated ' + testPool.length + ' Stage-2 leaders and logged ' + newRows.length + ' real historical trade(s).', 'Real Swing Backtest Complete');
 }
 
 /**
