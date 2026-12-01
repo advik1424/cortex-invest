@@ -478,10 +478,15 @@ function setupIntradayDashboardLayout_() {
  */
 function startIntradayScan(isManual = false) {
   try {
+    // 🛡️ STRICT BOOLEAN CHECK: Google Apps Script time-driven triggers pass an event object `{}` as 1st arg!
+    // Only explicit `true` counts as manual so automated triggers can NEVER bypass market hours!
+    const manualRun = (isManual === true);
+    const todaySessionStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+
     // 🛡️ STRICT MARKET HOURS & 09:30 - 14:30 TRADING WINDOW:
     // First 15 minutes (09:15-09:30) is Opening Range formation (15M ORB). Zero entries!
     // Trading window strictly closes at 14:30 (02:30 PM) to avoid end-of-day traps.
-    if (!isManual) {
+    if (!manualRun) {
       const d = new Date();
       const dayStr = Utilities.formatDate(d, CFG.TZ, 'E');
       if (dayStr === 'Sat' || dayStr === 'Sun') {
@@ -495,7 +500,7 @@ function startIntradayScan(isManual = false) {
       }
     }
 
-    if (isManual && !isMarketHours_()) {
+    if (manualRun && !isMarketHours_()) {
       notifyUser_('Market is currently closed (09:30 - 14:30 IST Mon-Fri). Displaying reference radar.', 'Market Closed');
     } else {
       notifyUser_('Scanning liquid leaders for 100% Confirmed Institutional Intraday Setups (09:30 - 14:30 IST)...', 'Intraday Scan');
@@ -665,7 +670,10 @@ function startIntradayScan(isManual = false) {
 
           const dates = Object.keys(dateMap).sort();
           if (!dates.length) return;
-          const todayBars = dateMap[dates[dates.length - 1]];
+          const latestBarDate = dates[dates.length - 1];
+          // Prevent midnight/pre-market automated triggers from re-logging yesterday's closing bars under today's date!
+          if (!manualRun && latestBarDate !== todaySessionStr) return;
+          const todayBars = dateMap[latestBarDate];
           const prevBars = dates.length >= 2 ? dateMap[dates[dates.length - 2]] : null;
 
           if (!todayBars || todayBars.length < 2) return;
@@ -971,7 +979,7 @@ function startIntradayScan(isManual = false) {
     const topIntraday = intradayCandidates.slice(0, CFG.MAX_INTRADAY_STOCKS || 15);
 
     logIntradaySetupsToBacktest_(topIntraday);
-    const alertStatusMap = dispatchIntradayAlerts_(intradayCandidates, isManual) || {};
+    const alertStatusMap = dispatchIntradayAlerts_(intradayCandidates, manualRun) || {};
     const todayFoundTrades = updateTodayIntradayFound_(intradayCandidates, alertStatusMap);
     writeIntradayDashboard_(topIntraday, todayFoundTrades, niftyStatus);
     try { auditIntradayBacktest(); } catch(e) {} // Auto-audits open intraday trades & sends CLOSED alerts with P&L
@@ -5561,11 +5569,12 @@ function sendWhatsAppAlert_(textMessage) {
 function dispatchIntradayAlerts_(topSetups, isManual = false) {
   const statusMap = {};
   if (!topSetups || !topSetups.length) return statusMap;
+  const manualRun = (isManual === true);
 
   // 🛡️ STRICT INTRADAY MARKET HOURS FILTER:
   // Automated background scans only dispatch during live market hours (09:30 AM to 14:30 PM IST Mon-Fri).
-  // If run manually by the user (isManual = true), allow sending so the user can test & verify live alerts.
-  if (!isManual && !isIntradayAlertAllowed_()) {
+  // If run manually by the user (isManual === true), allow sending so the user can test & verify live alerts.
+  if (!manualRun && !isIntradayAlertAllowed_()) {
     log_('INFO', 'dispatchIntradayAlerts_', 'Market is closed or past intraday cut-off (09:30 - 14:30 IST). Scheduled Telegram alerts suppressed.');
     topSetups.forEach(s => {
       const sym = String(s.symbol || '').trim().toUpperCase();
