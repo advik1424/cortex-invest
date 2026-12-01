@@ -506,9 +506,34 @@ function startIntradayScan(isManual = false) {
       notifyUser_('Scanning liquid leaders for 100% Confirmed Institutional Intraday Setups (09:30 - 14:30 IST)...', 'Intraday Scan');
     }
     const universe = getUniverse_();
-    
-    // Robust Liquid Pool: Prioritize top liquid Nifty / MOAT leaders FIRST (instead of alphabetical 'A' stocks),
-    // then top up to 85 liquid NSE names from STOCK_UNIVERSE for broad intraday opportunity coverage.
+
+    // Dynamic Daily Intraday Pool (Up to 120 Stocks):
+    // 1. Today's hot Theme Leaders, Volume Buzzers & Most Active stocks from DASHBOARD (changes dynamically every day!)
+    // 2. Active stocks from LT_DASHBOARD
+    // 3. Top 50 core Liquid Nifty / F&O Leaders
+    // 4. Daily rotating slice from STOCK_UNIVERSE (using day-of-year offset) so remaining liquid stocks rotate daily!
+    const dynamicSymbols = [];
+    try {
+      const dashSh = sheet_('DASHBOARD');
+      if (dashSh.getLastRow() >= 6) {
+        const dashVals = dashSh.getRange(6, 2, dashSh.getLastRow() - 5, 1).getValues();
+        dashVals.forEach(r => {
+          const s = String(r[0] || '').trim().toUpperCase();
+          if (s && s.indexOf('NO ') === -1) dynamicSymbols.push(s);
+        });
+      }
+    } catch(e) {}
+    try {
+      const ltSh = sheet_('LT_DASHBOARD');
+      if (ltSh.getLastRow() >= 6) {
+        const ltVals = ltSh.getRange(6, 2, ltSh.getLastRow() - 5, 1).getValues();
+        ltVals.forEach(r => {
+          const s = String(r[0] || '').trim().toUpperCase();
+          if (s) dynamicSymbols.push(s);
+        });
+      }
+    } catch(e) {}
+
     const priorityLiquid = [
       'RELIANCE', 'TCS', 'HDFCBANK', 'ICICIBANK', 'INFY', 'BHARTIARTL', 'ITC', 'LT', 'SBIN', 'HINDUNILVR',
       'BAJFINANCE', 'KOTAKBANK', 'MARUTI', 'AXISBANK', 'SUNPHARMA', 'NTPC', 'POWERGRID', 'TATAMOTORS', 'ULTRACEMCO',
@@ -516,6 +541,7 @@ function startIntradayScan(isManual = false) {
       'ASIANPAINT', 'POLYCAB', 'MAXHEALTH', 'ABB', 'SIEMENS', 'BSE', 'CDSL', 'MCX', 'ADANIPORTS', 'ADANIENT',
       'VBL', 'CIPLA', 'DRREDDY', 'APOLLOHOSP', 'PNB', 'BANKINDIA', 'CANBK', 'AUBANK', 'ABCAPITAL', '360ONE'
     ];
+
     const universeMap = {};
     (universe || []).forEach(u => {
       if (u && u.symbol) universeMap[String(u.symbol).trim().toUpperCase()] = u;
@@ -523,8 +549,10 @@ function startIntradayScan(isManual = false) {
 
     const seenPool = new Set();
     const candidatePool = [];
-    priorityLiquid.forEach(sym => {
-      if (seenPool.has(sym)) return;
+    const maxIntradayPool = 120;
+
+    const addSymbolToPool = (sym) => {
+      if (!sym || seenPool.has(sym) || candidatePool.length >= maxIntradayPool) return;
       seenPool.add(sym);
       if (universeMap[sym]) {
         candidatePool.push(universeMap[sym]);
@@ -536,10 +564,20 @@ function startIntradayScan(isManual = false) {
           yahooTicker: defaultYahooTicker_(sym, 'NSE')
         });
       }
-    });
+    };
+
+    // Priority 1: Dynamic daily hot stocks (Theme Leaders & Volume Buzzers)
+    dynamicSymbols.forEach(addSymbolToPool);
+    // Priority 2: Core Liquid Nifty / F&O Leaders
+    priorityLiquid.forEach(addSymbolToPool);
+
+    // Priority 3: Daily rotating slice from Nifty 500 STOCK_UNIVERSE
     if (universe && universe.length) {
-      for (let i = 0; i < universe.length && candidatePool.length < 85; i++) {
-        const u = universe[i];
+      const dayOfYear = Number(Utilities.formatDate(new Date(), CFG.TZ, 'D')) || 1;
+      const startOffset = (dayOfYear * 40) % universe.length;
+      for (let i = 0; i < universe.length && candidatePool.length < maxIntradayPool; i++) {
+        const idx = (startOffset + i) % universe.length;
+        const u = universe[idx];
         const sym = String(u.symbol || '').trim().toUpperCase();
         if (sym && !seenPool.has(sym)) {
           seenPool.add(sym);
@@ -4253,39 +4291,31 @@ function notifyUser_(msg, title = '⚡ Swing & Value AI') {
 
 const ALL_AUTOMATED_TRIGGER_HANDLERS = [
   'scheduledPreMarketSync',
+  'scheduledUniverseSync',
   'scheduledPostMarketDailyScan',
   'scheduledTradeTracker',
   'scheduledLongTermRadar',
   'scheduledPortfolioAudit',
   'scheduledWeeklySectorRadar',
+  'scheduledEtfScan',
   'startIntradayScan',
   'scheduledIntradayScan',
   'scheduledIntradayEodAudit'
 ];
 
 /**
- * Installs all automated market triggers.
+ * Installs ALL automated market triggers (100% Cloud-Automated — Laptop does NOT need to be open!).
  */
 function installTriggers() {
   clearAllTriggers(false);
 
-  // 1. Post-Market Dynamic Universe & Emerging IPO Sync (05:00 PM IST Weekdays)
-  ScriptApp.newTrigger('scheduledUniverseSync')
+  // 1. Live Intraday Scanner (Every 15 mins strictly between 09:30 AM - 02:30 PM IST Mon-Fri)
+  ScriptApp.newTrigger('scheduledIntradayScan')
     .timeBased()
-    .everyDays(1)
-    .atHour(17)
-    .nearMinute(0)
+    .everyMinutes(15)
     .create();
 
-  // 2. Post-Market Daily Swing Scan (05:50 PM IST Weekdays)
-  ScriptApp.newTrigger('scheduledPostMarketDailyScan')
-    .timeBased()
-    .everyDays(1)
-    .atHour(17)
-    .nearMinute(50)
-    .create();
-
-  // 2b. Intraday Same-Day EOD Backtest Audit & Square-off (03:25 PM IST Weekdays)
+  // 2. Intraday Same-Day EOD Backtest Audit & Square-off (03:25 PM IST Weekdays)
   ScriptApp.newTrigger('scheduledIntradayEodAudit')
     .timeBased()
     .everyDays(1)
@@ -4293,7 +4323,15 @@ function installTriggers() {
     .nearMinute(25)
     .create();
 
-  // 3. Trade Outcomes & Realized P&L Tracker (04:15 PM IST Weekdays)
+  // 3. Daily All-Weather ETF Dip Scanner (04:00 PM IST Weekdays)
+  ScriptApp.newTrigger('scheduledEtfScan')
+    .timeBased()
+    .everyDays(1)
+    .atHour(16)
+    .nearMinute(0)
+    .create();
+
+  // 4. Trade Outcomes & Realized P&L Tracker (04:15 PM IST Weekdays)
   ScriptApp.newTrigger('scheduledTradeTracker')
     .timeBased()
     .everyDays(1)
@@ -4301,15 +4339,15 @@ function installTriggers() {
     .nearMinute(15)
     .create();
 
-  // 4. Weekly Long-Term Value Radar (Sunday 11:00 AM IST)
-  ScriptApp.newTrigger('scheduledLongTermRadar')
+  // 5. Post-Market Dynamic Universe & Emerging IPO Sync (05:00 PM IST Weekdays)
+  ScriptApp.newTrigger('scheduledUniverseSync')
     .timeBased()
-    .onWeekDay(ScriptApp.WeekDay.SUNDAY)
-    .atHour(11)
+    .everyDays(1)
+    .atHour(17)
     .nearMinute(0)
     .create();
 
-  // 5. Personal Portfolio Audit & Tranche Advisory (05:15 PM IST Weekdays)
+  // 6. Personal Portfolio Audit & Tranche Advisory (05:15 PM IST Weekdays)
   ScriptApp.newTrigger('scheduledPortfolioAudit')
     .timeBased()
     .everyDays(1)
@@ -4317,7 +4355,15 @@ function installTriggers() {
     .nearMinute(15)
     .create();
 
-  // 6. Weekend Sector Relative Rotation Radar (10:00 AM IST Saturday)
+  // 7. Post-Market Daily Swing Scan (05:50 PM IST Weekdays)
+  ScriptApp.newTrigger('scheduledPostMarketDailyScan')
+    .timeBased()
+    .everyDays(1)
+    .atHour(17)
+    .nearMinute(50)
+    .create();
+
+  // 8. Weekend Sector Relative Rotation Radar (10:00 AM IST Saturday)
   ScriptApp.newTrigger('scheduledWeeklySectorRadar')
     .timeBased()
     .onWeekDay(ScriptApp.WeekDay.SATURDAY)
@@ -4325,15 +4371,24 @@ function installTriggers() {
     .nearMinute(0)
     .create();
 
-  const msg = 'Automated Triggers Active:\n' +
-    '• 05:00 PM (Weekdays): Universe & Emerging IPO Sync\n' +
-    '• 05:50 PM (Weekdays): Daily Swing Scan\n' +
-    '• 04:15 PM (Weekdays): Swing Outcomes Tracker\n' +
-    '• 11:00 AM (Sunday): Weekly Long-Term Value Radar\n' +
-    '• 05:15 PM (Weekdays): Portfolio Audit\n' +
-    '• 10:00 AM (Saturday): Sector Rotation Radar\n' +
-    'Note: For Live Intraday, click "Start Live Auto-Scan (Every 15 Mins in Market Hours)".';
-  notifyUser_(msg, 'Triggers Installed');
+  // 9. Weekly Long-Term Value Radar (Sunday 11:00 AM IST)
+  ScriptApp.newTrigger('scheduledLongTermRadar')
+    .timeBased()
+    .onWeekDay(ScriptApp.WeekDay.SUNDAY)
+    .atHour(11)
+    .nearMinute(0)
+    .create();
+
+  const msg = '100% Cloud Automation Active (Laptop can stay OFF!):\n' +
+    '• Every 15 Mins (09:30 AM–02:30 PM): Live Intraday Scan + Telegram\n' +
+    '• 03:25 PM (Weekdays): Intraday EOD Backtest & P&L\n' +
+    '• 04:00 PM (Weekdays): Daily 16-ETF Dip Radar\n' +
+    '• 04:15 PM (Weekdays): Swing & Intraday Outcomes\n' +
+    '• 05:00 PM (Weekdays): Universe & IPO Auto-Sync\n' +
+    '• 05:15 PM (Weekdays): Portfolio Sentinel & Audit\n' +
+    '• 05:50 PM (Weekdays): Daily Swing Scan + Telegram\n' +
+    '• 10:00 AM (Sat): Sector Radar | 11:00 AM (Sun): Long-Term Value';
+  notifyUser_(msg, 'All 9 Triggers Active');
   log_('INFO', 'installTriggers', msg);
 }
 
