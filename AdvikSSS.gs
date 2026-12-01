@@ -343,6 +343,7 @@ function onOpen() {
       .addItem('🧪 Backtest Refined Swing Logic (Real 1Y History)', 'runRealSwingBacktest')
       .addItem('🧪 Run 90-Day Historical Strategy Simulation (100+ Trades)', 'runHistoricalStrategySimulation')
       .addItem('📊 View / Refresh Performance Dashboard', 'refreshPerformanceDashboard')
+      .addItem('🎨 Apply Full Green/Red Row Colors to Closed Trades', 'applyClosedTradeRowColors')
       .addItem('⚠️ Clear / Reset Backtest History', 'resetBacktestDataSafely'))
     .addToUi();
 }
@@ -1441,13 +1442,16 @@ function renderTodayTradeFoundSection_(sh, todayFoundList) {
   for (let i = 0; i < rows.length; i++) {
     const rIdx = dataStartRow + i;
     const liveVal = String(rows[i][21] || '').toUpperCase();
-    const isWinRow = liveVal.indexOf('WIN') >= 0 || liveVal.indexOf('TARGET') >= 0 || liveVal.indexOf('+₹') >= 0;
-    const isLossRow = liveVal.indexOf('LOSS') >= 0 || liveVal.indexOf('STOP') >= 0 || liveVal.indexOf('-₹') >= 0;
+    const isWinRow = liveVal.indexOf('🎯') >= 0 || liveVal.indexOf('WIN') >= 0 || liveVal.indexOf('TARGET') >= 0 || liveVal.indexOf('+₹') >= 0;
+    const isLossRow = !isWinRow && (liveVal.indexOf('🛑') >= 0 || liveVal.indexOf('LOSS') >= 0 || liveVal.indexOf('STOP') >= 0 || liveVal.indexOf('-₹') >= 0 || liveVal.indexOf('₹-') >= 0);
+    const isClosedNeutral = !isWinRow && !isLossRow && (liveVal.indexOf('EOD') >= 0 || liveVal.indexOf('BREAKEVEN') >= 0 || liveVal.indexOf('⚪') >= 0 || liveVal.indexOf('CLOSED') >= 0);
 
     if (isWinRow) {
       sh.getRange(rIdx, 1, 1, 23).setBackground('#D4EDDA').setFontColor('#155724');
     } else if (isLossRow) {
       sh.getRange(rIdx, 1, 1, 23).setBackground('#FADBD8').setFontColor('#78281F');
+    } else if (isClosedNeutral) {
+      sh.getRange(rIdx, 1, 1, 23).setBackground('#FFF9C4').setFontColor('#7D6608');
     } else {
       const sigVal = String(rows[i][7]);
       const sigCell = sh.getRange(rIdx, 8);
@@ -3376,6 +3380,10 @@ function finalizeDailyScan_() {
     ]);
     const shHist = sheet_('TRADE_HISTORY');
     shHist.getRange(shHist.getLastRow() + 1, 1, hist.length, hist[0].length).setValues(hist);
+    try {
+      const hRows = shHist.getRange(2, 1, shHist.getLastRow() - 1, HEADERS.TRADE_HISTORY.length).getValues();
+      styleBacktestSheetRows_(shHist, hRows, 'HISTORY');
+    } catch(e) {}
 
     logSwingSetupsToBacktest_(newTrades, benchInfo.regime);
     dispatchSwingNamesAlert_(newTrades, rows);
@@ -3508,10 +3516,11 @@ function updateTradeOutcomes() {
 
   rows.forEach((r, idx) => {
     const status = String(r[15] || '').trim().toUpperCase();
-    if (status.indexOf('OPEN') >= 0 || status === 'PENDING') openIndices.push(idx);
+    if (status.indexOf('OPEN') >= 0 || status === 'PENDING' || status === '') openIndices.push(idx);
   });
 
   if (!openIndices.length) {
+    styleBacktestSheetRows_(sh, rows, 'HISTORY');
     notifyUser_('All historical trades are closed.', 'Outcome Tracker');
     return;
   }
@@ -4915,6 +4924,8 @@ function logIntradaySetupsToBacktest_(candidates) {
 
     if (newRows.length) {
       sh.getRange(sh.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
+      const allIntra = sh.getRange(2, 1, sh.getLastRow() - 1, HEADERS.INTRADAY_BACKTEST.length).getValues();
+      styleBacktestSheetRows_(sh, allIntra, 'INTRADAY');
     }
   } catch(e) {
     log_('WARN', 'logIntradaySetupsToBacktest_', e.message);
@@ -4976,6 +4987,8 @@ function logSwingSetupsToBacktest_(trades, regime) {
 
   if (newRows.length) {
     sh.getRange(sh.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
+    const allSwing = sh.getRange(2, 1, sh.getLastRow() - 1, HEADERS.SWING_BACKTEST.length).getValues();
+    styleBacktestSheetRows_(sh, allSwing, 'SWING');
   }
 }
 
@@ -4989,6 +5002,8 @@ function auditIntradayBacktest() {
     return;
   }
 
+  const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const nowTimeNum = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
   const numRows = sh.getLastRow() - 1;
   const range = sh.getRange(2, 1, numRows, HEADERS.INTRADAY_BACKTEST.length);
   const rows = range.getValues();
@@ -5002,15 +5017,13 @@ function auditIntradayBacktest() {
 
   if (!openIndices.length) {
     styleBacktestSheetRows_(sh, rows, 'INTRADAY');
+    try { syncTodayFoundFromBacktestRows_(rows, dispRows, todayStr); } catch(e) {}
     notifyUser_('All logged intraday trades have already been audited.', 'Intraday Audit');
     refreshPerformanceDashboard();
     return;
   }
 
   notifyUser_('Auditing ' + openIndices.length + ' open intraday trades against 5-minute candle paths...', 'Intraday Audit');
-  const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
-  const nowTimeNum = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
-  const todayFoundUpdates = {};
 
   // Pre-fetch 5m bars ONCE per unique symbol in parallel batches (avoids slow sequential requests & timeouts)
   const uniqueSymbols = [];
@@ -5252,9 +5265,6 @@ function auditIntradayBacktest() {
       closedCount++;
 
       if (logDateStr === todayStr) {
-        const pnlSign = realizedPnl >= 0 ? '+' : '';
-        todayFoundUpdates[symbol] = (result === 'WIN' ? '🎯 ' : (result === 'LOSS' ? '🛑 ' : '⚪ ')) + outcomeType + ' (' + pnlSign + '₹' + realizedPnl + ')';
-
         // Dispatch Closed Telegram Alert only for today's live trades (prevents backlog flood)
         try {
           dispatchIntradayClosedAlert_({
@@ -5281,68 +5291,124 @@ function auditIntradayBacktest() {
 
   if (updatedCount > 0) {
     range.setValues(rows);
-    if (Object.keys(todayFoundUpdates).length > 0) {
-      const todayList = getTodayIntradayFound_();
-      let changed = false;
-      todayList.forEach(item => {
-        const st = todayFoundUpdates[String(item.symbol || '').toUpperCase()];
-        if (st && item.liveStatus !== st) {
-          item.liveStatus = st;
-          changed = true;
-        }
-      });
-      if (changed) {
-        saveTodayIntradayFound_(todayList);
-        try { renderTodayTradeFoundSection_(sheet_('INTRADAY_DASHBOARD'), todayList); } catch(e) {}
-      }
-    }
     notifyUser_('Audited ' + updatedCount + ' intraday row(s): ' + closedCount + ' CLOSED, ' + voidCount + ' VOID.', 'Intraday Audit Complete');
   }
 
+  try { syncTodayFoundFromBacktestRows_(rows, dispRows, todayStr); } catch(e) {}
   styleBacktestSheetRows_(sh, rows, 'INTRADAY');
   refreshPerformanceDashboard();
 }
 
 /**
+ * Syncs TODAY TRADE FOUND (on INTRADAY_DASHBOARD) with any closed/void intraday rows for today
+ * and re-renders full Green/Red row coloring immediately.
+ */
+function syncTodayFoundFromBacktestRows_(rows, dispRows, todayStr) {
+  const targetDate = todayStr || Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const updates = {};
+  (rows || []).forEach((r, idx) => {
+    const dr = (dispRows && dispRows[idx]) ? dispRows[idx] : [];
+    let logDateStr = String(dr[1] || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(logDateStr) && r[1]) {
+      try { logDateStr = Utilities.formatDate(new Date(r[1]), CFG.TZ, 'yyyy-MM-dd'); } catch(e) {}
+    }
+    if (logDateStr !== targetDate) return;
+    const status = String(r[15] || '').trim().toUpperCase();
+    if (status.indexOf('CLOSED') < 0 && status !== 'VOID') return;
+
+    const sym = String(r[3] || '').trim().toUpperCase();
+    if (!sym) return;
+    if (status === 'VOID') {
+      updates[sym] = '⚪ VOID (' + (r[16] || 'INVALID') + ')';
+      return;
+    }
+    const pnl = parseFloat(String(r[20] === undefined ? '0' : r[20]).replace(/[^0-9.-]/g, '')) || 0;
+    const res = String(r[21] || '').trim().toUpperCase();
+    const outcomeType = String(r[16] || 'CLOSED').trim();
+    const fmtPnl = (pnl > 0 ? '+₹' : (pnl < 0 ? '-₹' : '₹')) + Math.abs(Math.round(pnl));
+    const icon = (res === 'WIN' || pnl > 0) ? '🎯 ' : ((res === 'LOSS' || pnl < 0) ? '🛑 ' : '⚪ ');
+    updates[sym] = icon + outcomeType + ' (' + fmtPnl + ')';
+  });
+
+  if (!Object.keys(updates).length) return;
+  const todayList = getTodayIntradayFound_();
+  let changed = false;
+  todayList.forEach(item => {
+    const st = updates[String(item.symbol || '').toUpperCase()];
+    if (st && item.liveStatus !== st) {
+      item.liveStatus = st;
+      changed = true;
+    }
+  });
+  if (changed) {
+    saveTodayIntradayFound_(todayList);
+  }
+  if (todayList.length) {
+    renderTodayTradeFoundSection_(sheet_('INTRADAY_DASHBOARD'), todayList);
+  }
+}
+
+/**
  * Colors the ENTIRE row in INTRADAY_BACKTEST, SWING_BACKTEST, or TRADE_HISTORY:
- * - Profit / Target Hit (WIN or P&L > 0): Full Green Row (#D4EDDA / #155724)
- * - Loss / Stop Loss Hit (LOSS or P&L < 0): Full Red Row (#FADBD8 / #78281F)
- * - Breakeven: Soft Amber (#FFF9C4) | Void: Muted Gray (#ECEFF1) | Open: White (#FFFFFF)
+ * - Closed & Positive (WIN, Profit > 0, R > 0, or TARGET HIT): Full Green Row (#D4EDDA / #155724)
+ * - Closed & Negative (LOSS, Loss < 0, R < 0, or STOP/SL HIT): Full Red Row (#FADBD8 / #78281F)
+ * - Closed & Flat (0 P&L): Soft Amber (#FFF9C4) | Void: Muted Gray (#ECEFF1) | Open: White (#FFFFFF)
  */
 function styleBacktestSheetRows_(sh, rows, type) {
   if (!sh || !rows || !rows.length) return;
-  const numCols = rows[0].length;
+  // Remove any stale banding or conditional rules that could mask full-row profit/loss colors
+  try { sh.getBandings().forEach(b => b.remove()); } catch(e) {}
+  try {
+    const cfr = sh.getConditionalFormatRules();
+    if (cfr && cfr.length) sh.clearConditionalFormatRules();
+  } catch(e) {}
+
+  const parseNum = (v) => {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    const n = parseFloat(String(v === null || v === undefined ? '' : v).replace(/[^0-9.-]/g, ''));
+    return isFinite(n) ? n : 0;
+  };
+
+  const numCols = Math.max(rows[0].length, sh.getLastColumn());
   const bgs = [];
   const fgs = [];
 
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     const status = String(r[15] || '').trim().toUpperCase();
+    const outcome = String(r[16] || '').trim().toUpperCase();
     let rowBg = '#FFFFFF';
     let rowFg = '#212121';
 
     if (status === 'VOID') {
       rowBg = '#ECEFF1';
       rowFg = '#607D8B';
-    } else if (status.indexOf('CLOSED') >= 0) {
+    } else if (
+      status.indexOf('CLOSED') >= 0 ||
+      (type !== 'HISTORY' && (String(r[type === 'INTRADAY' ? 21 : 22] || '').trim().toUpperCase() === 'WIN' || String(r[type === 'INTRADAY' ? 21 : 22] || '').trim().toUpperCase() === 'LOSS'))
+    ) {
       let isProfit = false;
       let isLoss = false;
 
       if (type === 'INTRADAY') {
-        const pnl = Number(r[20]) || 0;
+        const pnl = parseNum(r[20]);
+        const rVal = parseNum(r[19]);
         const res = String(r[21] || '').trim().toUpperCase();
-        isProfit = (res === 'WIN' || pnl > 0);
-        isLoss = (!isProfit && (res === 'LOSS' || pnl < 0));
+        isProfit = (pnl > 0 || (pnl === 0 && rVal > 0) || (pnl === 0 && rVal === 0 && (res === 'WIN' || outcome.indexOf('TARGET') >= 0)));
+        isLoss = (!isProfit && (pnl < 0 || (pnl === 0 && rVal < 0) || (pnl === 0 && rVal === 0 && (res === 'LOSS' || outcome.indexOf('STOP') >= 0 || outcome.indexOf('SL HIT') >= 0))));
       } else if (type === 'SWING') {
-        const pnl = Number(r[21]) || 0;
+        const pnl = parseNum(r[21]);
+        const rVal = parseNum(r[20]);
         const res = String(r[22] || '').trim().toUpperCase();
-        isProfit = (res === 'WIN' || pnl > 0);
-        isLoss = (!isProfit && (res === 'LOSS' || pnl < 0));
+        isProfit = (pnl > 0 || (pnl === 0 && rVal > 0) || (pnl === 0 && rVal === 0 && (res === 'WIN' || outcome.indexOf('TARGET') >= 0)));
+        isLoss = (!isProfit && (pnl < 0 || (pnl === 0 && rVal < 0) || (pnl === 0 && rVal === 0 && (res === 'LOSS' || outcome.indexOf('STOP') >= 0 || outcome.indexOf('SL HIT') >= 0))));
       } else {
         // TRADE_HISTORY
-        const rVal = Number(r[18]) || 0;
-        isProfit = (rVal > 0 || status.indexOf('TARGET') >= 0);
-        isLoss = (!isProfit && (rVal < 0 || status.indexOf('SL') >= 0));
+        const rVal = parseNum(r[18]);
+        const entry = parseNum(r[9]);
+        const exitP = parseNum(r[17]);
+        isProfit = (rVal > 0 || status.indexOf('TARGET') >= 0 || (rVal === 0 && entry > 0 && exitP > entry));
+        isLoss = (!isProfit && (rVal < 0 || status.indexOf('SL HIT') >= 0 || status.indexOf('STOP') >= 0 || (rVal === 0 && entry > 0 && exitP > 0 && exitP < entry)));
       }
 
       if (isProfit) {
@@ -5357,15 +5423,58 @@ function styleBacktestSheetRows_(sh, rows, type) {
       }
     }
 
-    const bgRow = new Array(numCols).fill(rowBg);
-    const fgRow = new Array(numCols).fill(rowFg);
-    bgs.push(bgRow);
-    fgs.push(fgRow);
+    bgs.push(new Array(numCols).fill(rowBg));
+    fgs.push(new Array(numCols).fill(rowFg));
   }
 
   const targetRange = sh.getRange(2, 1, rows.length, numCols);
   targetRange.setBackgrounds(bgs);
   targetRange.setFontColors(fgs);
+}
+
+/**
+ * Re-applies full Green (Profit) / Red (Loss) row colors across INTRADAY_BACKTEST,
+ * SWING_BACKTEST, TRADE_HISTORY, and TODAY TRADE FOUND (on INTRADAY_DASHBOARD).
+ */
+function styleAllClosedTradeRows_(showToast) {
+  let styledSheets = 0;
+  try {
+    const intraSh = sheet_('INTRADAY_BACKTEST');
+    if (intraSh && intraSh.getLastRow() > 1) {
+      const iRange = intraSh.getRange(2, 1, intraSh.getLastRow() - 1, HEADERS.INTRADAY_BACKTEST.length);
+      const iRows = iRange.getValues();
+      const iDisp = iRange.getDisplayValues();
+      styleBacktestSheetRows_(intraSh, iRows, 'INTRADAY');
+      syncTodayFoundFromBacktestRows_(iRows, iDisp);
+      styledSheets++;
+    }
+  } catch(e) { log_('WARN', 'styleAllClosedTradeRows_', 'INTRADAY_BACKTEST: ' + e.message); }
+
+  try {
+    const swingSh = sheet_('SWING_BACKTEST');
+    if (swingSh && swingSh.getLastRow() > 1) {
+      const sRows = swingSh.getRange(2, 1, swingSh.getLastRow() - 1, HEADERS.SWING_BACKTEST.length).getValues();
+      styleBacktestSheetRows_(swingSh, sRows, 'SWING');
+      styledSheets++;
+    }
+  } catch(e) { log_('WARN', 'styleAllClosedTradeRows_', 'SWING_BACKTEST: ' + e.message); }
+
+  try {
+    const histSh = sheet_('TRADE_HISTORY');
+    if (histSh && histSh.getLastRow() > 1) {
+      const hRows = histSh.getRange(2, 1, histSh.getLastRow() - 1, HEADERS.TRADE_HISTORY.length).getValues();
+      styleBacktestSheetRows_(histSh, hRows, 'HISTORY');
+      styledSheets++;
+    }
+  } catch(e) { log_('WARN', 'styleAllClosedTradeRows_', 'TRADE_HISTORY: ' + e.message); }
+
+  if (showToast) {
+    notifyUser_('Applied full-row Green (Profit) / Red (Loss) colors across ' + styledSheets + ' trade sheet(s) and Today Trade Found.', 'Row Colors Updated');
+  }
+}
+
+function applyClosedTradeRowColors() {
+  styleAllClosedTradeRows_(true);
 }
 
 /**
@@ -5385,7 +5494,7 @@ function auditSwingBacktest() {
 
   rows.forEach((r, idx) => {
     const status = String(r[15] || '').trim().toUpperCase();
-    if (status.indexOf('OPEN') >= 0 || status === 'PENDING') openIndices.push(idx);
+    if (status.indexOf('OPEN') >= 0 || status === 'PENDING' || status === '') openIndices.push(idx);
   });
 
   if (!openIndices.length) {
@@ -5543,6 +5652,7 @@ function auditSwingBacktest() {
  */
 function refreshPerformanceDashboard() {
   setupPerformanceDashboardLayout_();
+  styleAllClosedTradeRows_(false);
   const sh = sheet_('PERFORMANCE_DASHBOARD');
 
   const intraSh = sheet_('INTRADAY_BACKTEST');
