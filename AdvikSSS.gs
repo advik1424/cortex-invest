@@ -4992,11 +4992,12 @@ function auditIntradayBacktest() {
   const numRows = sh.getLastRow() - 1;
   const range = sh.getRange(2, 1, numRows, HEADERS.INTRADAY_BACKTEST.length);
   const rows = range.getValues();
+  const dispRows = range.getDisplayValues();
   const openIndices = [];
 
   rows.forEach((r, idx) => {
     const status = String(r[15] || '').trim().toUpperCase();
-    if (status.indexOf('OPEN') >= 0 || status === 'PENDING') openIndices.push(idx);
+    if (status.indexOf('OPEN') >= 0 || status === 'PENDING' || status === '') openIndices.push(idx);
   });
 
   if (!openIndices.length) {
@@ -5007,30 +5008,90 @@ function auditIntradayBacktest() {
   }
 
   notifyUser_('Auditing ' + openIndices.length + ' open intraday trades against 5-minute candle paths...', 'Intraday Audit');
-  let updatedCount = 0;
   const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
   const nowTimeNum = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
   const todayFoundUpdates = {};
 
+  // Pre-fetch 5m bars ONCE per unique symbol in parallel batches (avoids slow sequential requests & timeouts)
+  const uniqueSymbols = [];
+  const seenSyms = new Set();
+  openIndices.forEach(idx => {
+    const sym = String(rows[idx][3] || '').trim().toUpperCase();
+    if (sym && !seenSyms.has(sym)) {
+      seenSyms.add(sym);
+      uniqueSymbols.push(sym);
+    }
+  });
+
+  const symbolBarsByDate = {};
+  const batchSize = 15;
+  for (let b = 0; b < uniqueSymbols.length; b += batchSize) {
+    const chunk = uniqueSymbols.slice(b, b + batchSize);
+    const reqs = chunk.map(sym => ({
+      url: CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(sym, 'NSE')) + '?interval=5m&range=15d',
+      muteHttpExceptions: true,
+      headers: { 'User-Agent': 'Mozilla/5.0' }
+    }));
+    let resps = [];
+    try { resps = UrlFetchApp.fetchAll(reqs); } catch(e) {
+      resps = reqs.map(rq => { try { return UrlFetchApp.fetch(rq.url, rq); } catch(err) { return null; } });
+    }
+    resps.forEach((resp, i) => {
+      const sym = chunk[i];
+      if (!resp || resp.getResponseCode() !== 200) return;
+      try {
+        const json = JSON.parse(resp.getContentText());
+        if (!json.chart || !json.chart.result || !json.chart.result[0]) return;
+        const q = json.chart.result[0].indicators.quote[0];
+        const ts = json.chart.result[0].timestamp || [];
+        const closes = q.close || [];
+        const highs = q.high || [];
+        const lows = q.low || [];
+        const byDate = {};
+        for (let k = 0; k < ts.length; k++) {
+          const bDate = Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'yyyy-MM-dd');
+          const bTime = Number(Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HHmm'));
+          if (bTime >= 915 && bTime <= 1530) {
+            const cVal = Number(closes[k]), hVal = Number(highs[k]), lVal = Number(lows[k]);
+            if (isFinite(cVal) && cVal > 0) {
+              if (!byDate[bDate]) byDate[bDate] = [];
+              byDate[bDate].push({
+                timeNum: bTime,
+                timeStr: Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HH:mm'),
+                c: cVal,
+                h: (isFinite(hVal) && hVal > 0) ? hVal : cVal,
+                l: (isFinite(lVal) && lVal > 0) ? lVal : cVal
+              });
+            }
+          }
+        }
+        symbolBarsByDate[sym] = byDate;
+      } catch(e) {
+        log_('WARN', 'auditIntradayBacktest_fetch', sym + ': ' + e.message);
+      }
+    });
+  }
+
+  let updatedCount = 0;
+  let closedCount = 0;
+  let voidCount = 0;
+
   openIndices.forEach(idx => {
     const r = rows[idx];
-    let logDateStr = '';
-    try {
-      logDateStr = (r[1] instanceof Date) ? Utilities.formatDate(r[1], CFG.TZ, 'yyyy-MM-dd') : String(r[1] || '').trim().slice(0, 10);
-    } catch(e) {
-      logDateStr = String(r[1] || '').trim().slice(0, 10);
-    }
-    let sigTimeNum = 930;
-    try {
-      if (r[2] instanceof Date) {
-        sigTimeNum = Number(Utilities.formatDate(r[2], CFG.TZ, 'HHmm')) || 930;
-      } else {
-        const rawSigTime = String(r[2] || '09:30').replace(/:/g, '').trim().slice(0, 4);
-        sigTimeNum = Number(rawSigTime) || 930;
-      }
-    } catch(e) {}
+    const dr = dispRows[idx] || [];
 
-    const symbol = String(r[3]).trim().toUpperCase();
+    // Use exact display strings first so 1899 time-cell timezone shifts never corrupt Signal Time!
+    let logDateStr = String(dr[1] || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(logDateStr)) {
+      try {
+        logDateStr = (r[1] instanceof Date) ? Utilities.formatDate(r[1], CFG.TZ, 'yyyy-MM-dd') : String(r[1] || '').trim().slice(0, 10);
+      } catch(e) {}
+    }
+
+    const dispTime = String(dr[2] || '09:30').replace(/:/g, '').trim().slice(0, 4);
+    const sigTimeNum = /^\d{3,4}$/.test(dispTime) ? Number(dispTime) : 930;
+
+    const symbol = String(r[3] || '').trim().toUpperCase();
     const signalStr = String(r[7] || '').toUpperCase();
     const setupStr = String(r[6] || '').toUpperCase();
     const entry = Number(r[9]);
@@ -5041,174 +5102,160 @@ function auditIntradayBacktest() {
     const isShort = (signalStr.indexOf('SELL') >= 0 || setupStr.indexOf('SELL') >= 0 || stopLoss > entry);
     const initialRisk = isShort ? (stopLoss - entry) : (entry - stopLoss);
 
-    if (!symbol || !entry || initialRisk <= 0 || !qty || !logDateStr) return;
+    if (!symbol || !entry || initialRisk <= 0 || !qty || !logDateStr) {
+      r[15] = 'VOID';
+      r[16] = 'INVALID TRADE PARAMETERS';
+      r[21] = 'VOID';
+      updatedCount++;
+      voidCount++;
+      return;
+    }
 
-    try {
-      const resp = UrlFetchApp.fetch(CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(symbol, 'NSE')) + '?interval=5m&range=15d', {
-        muteHttpExceptions: true,
-        headers: { 'User-Agent': 'Mozilla/5.0' }
-      });
-
-      if (!resp || resp.getResponseCode() !== 200) return;
-      const json = JSON.parse(resp.getContentText());
-      if (!json.chart || !json.chart.result || !json.chart.result[0]) return;
-
-      const q = json.chart.result[0].indicators.quote[0];
-      const ts = json.chart.result[0].timestamp || [];
-      const closes = q.close || [];
-      const highs = q.high || [];
-      const lows = q.low || [];
-
-      // Find bars corresponding to trade session AT OR AFTER signal time
-      const forwardBars = [];
-      let anySessionBarsCount = 0;
-      for (let k = 0; k < ts.length; k++) {
-        const bDate = Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'yyyy-MM-dd');
-        const bTime = Number(Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HHmm'));
-        if (bDate === logDateStr && bTime >= 915 && bTime <= 1530) {
-          anySessionBarsCount++;
-          if (bTime >= Math.max(930, sigTimeNum)) {
-            const cVal = Number(closes[k]), hVal = Number(highs[k]), lVal = Number(lows[k]);
-            if (isFinite(cVal) && cVal > 0) {
-              forwardBars.push({
-                timeNum: bTime,
-                timeStr: Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HH:mm'),
-                c: cVal,
-                h: hVal || cVal,
-                l: lVal || cVal
-              });
-            }
-          }
-        }
-      }
-
-      if (forwardBars.length < 1) {
-        // Past day with zero forward market bars (either weekend/holiday or post-market 15:52+ log) -> Void cleanly
-        if (logDateStr < todayStr) {
-          const voidReason = (anySessionBarsCount === 0)
-            ? 'MARKET CLOSED (WEEKEND / HOLIDAY)'
-            : 'POST-MARKET LOG (AFTER 15:30 CLOSE)';
+    const byDate = symbolBarsByDate[symbol];
+    if (!byDate) {
+      // Could not fetch Yahoo chart; if from older day > 14 days ago, void cleanly
+      if (logDateStr < todayStr) {
+        const ageDays = (new Date(todayStr).getTime() - new Date(logDateStr).getTime()) / 86400000;
+        if (ageDays > 14) {
           r[15] = 'VOID';
-          r[16] = voidReason;
-          r[17] = round_(entry, 2);
-          r[18] = 'N/A';
-          r[19] = 0;
-          r[20] = 0;
+          r[16] = 'EXPIRED (>14 DAYS OLD)';
           r[21] = 'VOID';
-          r[22] = 'Auto-closed invalid session entry: ' + voidReason;
           updatedCount++;
+          voidCount++;
         }
-        return;
       }
+      return;
+    }
 
-      let outcomeType = 'OPEN';
-      let exitPrice = 0;
-      let exitTime = '';
-      let realizedR = 0;
-      let realizedPnl = 0;
-      let result = 'PENDING';
-      let isTarget1Hit = false;
+    const dayBars = byDate[logDateStr] || [];
+    const forwardBars = dayBars.filter(bar => bar.timeNum >= Math.max(930, sigTimeNum));
 
-      for (let b = 0; b < forwardBars.length; b++) {
-        const bar = forwardBars[b];
+    if (forwardBars.length < 1) {
+      if (logDateStr < todayStr || nowTimeNum >= 1530) {
+        const voidReason = (dayBars.length === 0)
+          ? 'MARKET CLOSED (WEEKEND / HOLIDAY)'
+          : 'POST-MARKET LOG (AFTER 15:30 CLOSE)';
+        r[15] = 'VOID';
+        r[16] = voidReason;
+        r[17] = round_(entry, 2);
+        r[18] = 'N/A';
+        r[19] = 0;
+        r[20] = 0;
+        r[21] = 'VOID';
+        r[22] = 'Auto-closed invalid session entry: ' + voidReason;
+        updatedCount++;
+        voidCount++;
+      }
+      return;
+    }
 
-        if (!isShort) {
-          if (bar.h >= target1 && !isTarget1Hit) {
-            isTarget1Hit = true;
-            stopLoss = Math.max(stopLoss, entry + (0.1 * initialRisk));
-          }
-          if (bar.h >= target2) {
-            outcomeType = 'TARGET 2 HIT (FULL WIN)';
-            exitPrice = target2;
-            exitTime = bar.timeStr;
-            realizedR = round_((target2 - entry) / initialRisk, 2);
-            realizedPnl = Math.round(qty * (target2 - entry));
-            result = 'WIN';
-            break;
-          }
-          if (bar.l <= stopLoss) {
-            if (isTarget1Hit) {
-              outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
-              exitPrice = stopLoss;
-              exitTime = bar.timeStr;
-              realizedR = 1.0;
-              realizedPnl = Math.round(qty * (0.5 * (target1 - entry) + 0.5 * (stopLoss - entry)));
-              result = 'WIN';
-            } else {
-              outcomeType = 'STOP LOSS HIT';
-              exitPrice = stopLoss;
-              exitTime = bar.timeStr;
-              realizedR = -1.0;
-              realizedPnl = -Math.round(qty * initialRisk);
-              result = 'LOSS';
-            }
-            break;
-          }
-        } else {
-          // SHORT / SELL audit
-          if (bar.l <= target1 && !isTarget1Hit) {
-            isTarget1Hit = true;
-            stopLoss = Math.min(stopLoss, entry - (0.1 * initialRisk));
-          }
-          if (bar.l <= target2) {
-            outcomeType = 'TARGET 2 HIT (FULL WIN)';
-            exitPrice = target2;
-            exitTime = bar.timeStr;
-            realizedR = round_((entry - target2) / initialRisk, 2);
-            realizedPnl = Math.round(qty * (entry - target2));
-            result = 'WIN';
-            break;
-          }
-          if (bar.h >= stopLoss) {
-            if (isTarget1Hit) {
-              outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
-              exitPrice = stopLoss;
-              exitTime = bar.timeStr;
-              realizedR = 1.0;
-              realizedPnl = Math.round(qty * (0.5 * (entry - target1) + 0.5 * (entry - stopLoss)));
-              result = 'WIN';
-            } else {
-              outcomeType = 'STOP LOSS HIT';
-              exitPrice = stopLoss;
-              exitTime = bar.timeStr;
-              realizedR = -1.0;
-              realizedPnl = -Math.round(qty * initialRisk);
-              result = 'LOSS';
-            }
-            break;
-          }
+    let outcomeType = 'OPEN';
+    let exitPrice = 0;
+    let exitTime = '';
+    let realizedR = 0;
+    let realizedPnl = 0;
+    let result = 'PENDING';
+    let isTarget1Hit = false;
+
+    for (let b = 0; b < forwardBars.length; b++) {
+      const bar = forwardBars[b];
+
+      if (!isShort) {
+        if (bar.h >= target1 && !isTarget1Hit) {
+          isTarget1Hit = true;
+          stopLoss = Math.max(stopLoss, entry + (0.1 * initialRisk));
         }
-
-        // Same-day mandatory square-off at 03:15 PM (15:15+) OR if clock >= 15:15 on trade day OR past trading day
-        if (bar.timeNum >= 1515 || (b === forwardBars.length - 1 && (logDateStr < todayStr || nowTimeNum >= 1515))) {
-          outcomeType = 'EOD EXIT (03:15 PM)';
-          exitPrice = bar.c;
+        if (bar.h >= target2) {
+          outcomeType = 'TARGET 2 HIT (FULL WIN)';
+          exitPrice = target2;
           exitTime = bar.timeStr;
-          const diff = isShort ? (entry - bar.c) : (bar.c - entry);
-          realizedR = round_(diff / initialRisk, 2);
-          realizedPnl = Math.round(qty * diff);
-          result = realizedPnl > 0 ? 'WIN' : (realizedPnl < 0 ? 'LOSS' : 'BREAKEVEN');
+          realizedR = round_((target2 - entry) / initialRisk, 2);
+          realizedPnl = Math.round(qty * (target2 - entry));
+          result = 'WIN';
+          break;
+        }
+        if (bar.l <= stopLoss) {
+          if (isTarget1Hit) {
+            outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
+            exitPrice = stopLoss;
+            exitTime = bar.timeStr;
+            realizedR = 1.0;
+            realizedPnl = Math.round(qty * (0.5 * (target1 - entry) + 0.5 * (stopLoss - entry)));
+            result = 'WIN';
+          } else {
+            outcomeType = 'STOP LOSS HIT';
+            exitPrice = stopLoss;
+            exitTime = bar.timeStr;
+            realizedR = -1.0;
+            realizedPnl = -Math.round(qty * initialRisk);
+            result = 'LOSS';
+          }
+          break;
+        }
+      } else {
+        if (bar.l <= target1 && !isTarget1Hit) {
+          isTarget1Hit = true;
+          stopLoss = Math.min(stopLoss, entry - (0.1 * initialRisk));
+        }
+        if (bar.l <= target2) {
+          outcomeType = 'TARGET 2 HIT (FULL WIN)';
+          exitPrice = target2;
+          exitTime = bar.timeStr;
+          realizedR = round_((entry - target2) / initialRisk, 2);
+          realizedPnl = Math.round(qty * (entry - target2));
+          result = 'WIN';
+          break;
+        }
+        if (bar.h >= stopLoss) {
+          if (isTarget1Hit) {
+            outcomeType = 'TARGET 1 + BREAKEVEN EXIT';
+            exitPrice = stopLoss;
+            exitTime = bar.timeStr;
+            realizedR = 1.0;
+            realizedPnl = Math.round(qty * (0.5 * (entry - target1) + 0.5 * (entry - stopLoss)));
+            result = 'WIN';
+          } else {
+            outcomeType = 'STOP LOSS HIT';
+            exitPrice = stopLoss;
+            exitTime = bar.timeStr;
+            realizedR = -1.0;
+            realizedPnl = -Math.round(qty * initialRisk);
+            result = 'LOSS';
+          }
           break;
         }
       }
 
-      if (outcomeType !== 'OPEN') {
-        r[15] = 'CLOSED';
-        r[16] = outcomeType;
-        r[17] = round_(exitPrice, 2);
-        r[18] = exitTime;
-        r[19] = realizedR;
-        r[20] = realizedPnl;
-        r[21] = result;
-        r[22] = 'Audited at ' + exitTime + ' | Outcome: ' + outcomeType + ' (' + (realizedR >= 0 ? '+' : '') + realizedR + 'R)';
-        updatedCount++;
+      // Mandatory EOD Square-off at 03:15 PM (15:15+) OR last bar once clock >= 15:15 OR any past trading day
+      if (bar.timeNum >= 1515 || (b === forwardBars.length - 1 && (logDateStr < todayStr || nowTimeNum >= 1515))) {
+        outcomeType = 'EOD EXIT (03:15 PM)';
+        exitPrice = bar.c;
+        exitTime = bar.timeStr;
+        const diff = isShort ? (entry - bar.c) : (bar.c - entry);
+        realizedR = round_(diff / initialRisk, 2);
+        realizedPnl = Math.round(qty * diff);
+        result = realizedPnl > 0 ? 'WIN' : (realizedPnl < 0 ? 'LOSS' : 'BREAKEVEN');
+        break;
+      }
+    }
 
-        if (logDateStr === todayStr) {
-          const pnlSign = realizedPnl >= 0 ? '+' : '';
-          todayFoundUpdates[symbol] = (result === 'WIN' ? '🎯 ' : (result === 'LOSS' ? '🛑 ' : '⚪ ')) + outcomeType + ' (' + pnlSign + '₹' + realizedPnl + ')';
-        }
+    if (outcomeType !== 'OPEN') {
+      r[15] = 'CLOSED';
+      r[16] = outcomeType;
+      r[17] = round_(exitPrice, 2);
+      r[18] = exitTime;
+      r[19] = realizedR;
+      r[20] = realizedPnl;
+      r[21] = result;
+      r[22] = 'Audited at ' + exitTime + ' | Outcome: ' + outcomeType + ' (' + (realizedR >= 0 ? '+' : '') + realizedR + 'R)';
+      updatedCount++;
+      closedCount++;
 
-        // 📲 One-Way Telegram Alert: Intraday Trade Closed with exact Realized P&L
+      if (logDateStr === todayStr) {
+        const pnlSign = realizedPnl >= 0 ? '+' : '';
+        todayFoundUpdates[symbol] = (result === 'WIN' ? '🎯 ' : (result === 'LOSS' ? '🛑 ' : '⚪ ')) + outcomeType + ' (' + pnlSign + '₹' + realizedPnl + ')';
+
+        // Dispatch Closed Telegram Alert only for today's live trades (prevents backlog flood)
         try {
           dispatchIntradayClosedAlert_({
             symbol: symbol,
@@ -5229,7 +5276,7 @@ function auditIntradayBacktest() {
           log_('WARN', 'auditIntradayBacktest', 'Closed alert error: ' + tgErr.message);
         }
       }
-    } catch(err) {}
+    }
   });
 
   if (updatedCount > 0) {
@@ -5249,7 +5296,7 @@ function auditIntradayBacktest() {
         try { renderTodayTradeFoundSection_(sheet_('INTRADAY_DASHBOARD'), todayList); } catch(e) {}
       }
     }
-    notifyUser_('Audited ' + updatedCount + ' intraday trade(s). Updating Performance Dashboard...', 'Audit Complete');
+    notifyUser_('Audited ' + updatedCount + ' intraday row(s): ' + closedCount + ' CLOSED, ' + voidCount + ' VOID.', 'Intraday Audit Complete');
   }
 
   styleBacktestSheetRows_(sh, rows, 'INTRADAY');
