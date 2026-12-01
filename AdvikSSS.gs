@@ -1339,14 +1339,20 @@ function installIntradayMarketTrigger() {
     .timeBased()
     .everyMinutes(15)
     .create();
-  notifyUser_('Live Intraday Scanner active: Automatically rescanning every 15 minutes strictly between 09:30 AM and 02:30 PM IST (Mon-Fri).', 'Intraday Trigger Active');
+  ScriptApp.newTrigger('scheduledIntradayEodAudit')
+    .timeBased()
+    .everyDays(1)
+    .atHour(15)
+    .nearMinute(25)
+    .create();
+  notifyUser_('Live Intraday Scanner active (Every 15 mins 09:30 AM–02:30 PM IST) + Automatic Same-Day 03:25 PM EOD Backtest Audit!', 'Intraday Trigger Active');
 }
 
 function removeIntradayMarketTrigger(showNotification = true) {
   let count = 0;
   ScriptApp.getProjectTriggers().forEach(t => {
     const fn = t.getHandlerFunction();
-    if (fn === 'startIntradayScan' || fn === 'scheduledIntradayScan') {
+    if (fn === 'startIntradayScan' || fn === 'scheduledIntradayScan' || fn === 'scheduledIntradayEodAudit') {
       ScriptApp.deleteTrigger(t);
       count++;
     }
@@ -1354,6 +1360,12 @@ function removeIntradayMarketTrigger(showNotification = true) {
   if (showNotification) {
     notifyUser_('Live Intraday Auto-Scanner stopped.', 'Intraday Scanner Off');
   }
+}
+
+function scheduledIntradayEodAudit() {
+  if (!isWeekday_()) return;
+  log_('INFO', 'scheduledIntradayEodAudit', '03:25 PM EOD Intraday Backtest Audit started.');
+  try { auditIntradayBacktest(); } catch(e) { log_('ERROR', 'scheduledIntradayEodAudit', e.message); }
 }
 
 /**
@@ -4243,7 +4255,9 @@ const ALL_AUTOMATED_TRIGGER_HANDLERS = [
   'scheduledLongTermRadar',
   'scheduledPortfolioAudit',
   'scheduledWeeklySectorRadar',
-  'startIntradayScan'
+  'startIntradayScan',
+  'scheduledIntradayScan',
+  'scheduledIntradayEodAudit'
 ];
 
 /**
@@ -4338,8 +4352,9 @@ function scheduledPreMarketSync() {
 
 function scheduledPostMarketDailyScan() {
   if (!isWeekday_()) return;
-  log_('INFO', 'scheduledPostMarketDailyScan', 'Daily Swing Scan & Outcome Tracking started.');
+  log_('INFO', 'scheduledPostMarketDailyScan', 'Daily Swing & Intraday EOD Outcome Tracking started.');
   try {
+    try { auditIntradayBacktest(); } catch(intraErr) { log_('WARN', 'scheduledPostMarketDailyScan_Intra', intraErr.message); }
     updateTradeOutcomes();
     auditSwingBacktest();
     startDailyScan();
@@ -4350,8 +4365,9 @@ function scheduledPostMarketDailyScan() {
 
 function scheduledTradeTracker() {
   if (!isWeekday_()) return;
-  log_('INFO', 'scheduledTradeTracker', 'Swing Trade Outcomes tracker started.');
-  try { updateTradeOutcomes(); } catch(e) { log_('ERROR', 'scheduledTradeTracker', e.message); }
+  log_('INFO', 'scheduledTradeTracker', '04:15 PM Trade Outcomes Tracker (Intraday EOD + Swing) started.');
+  try { auditIntradayBacktest(); } catch(e) { log_('ERROR', 'scheduledTradeTracker_Intraday', e.message); }
+  try { updateTradeOutcomes(); } catch(e) { log_('ERROR', 'scheduledTradeTracker_Swing', e.message); }
 }
 
 function scheduledLongTermRadar() {
@@ -4640,7 +4656,7 @@ function auditIntradayBacktest() {
     if (!symbol || !entry || initialRisk <= 0 || !qty || !logDateStr) return;
 
     try {
-      const resp = UrlFetchApp.fetch(CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(symbol, 'NSE')) + '?interval=5m&range=5d', {
+      const resp = UrlFetchApp.fetch(CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(symbol, 'NSE')) + '?interval=5m&range=15d', {
         muteHttpExceptions: true,
         headers: { 'User-Agent': 'Mozilla/5.0' }
       });
@@ -4657,24 +4673,45 @@ function auditIntradayBacktest() {
 
       // Find bars corresponding to trade session AT OR AFTER signal time
       const forwardBars = [];
+      let anySessionBarsCount = 0;
       for (let k = 0; k < ts.length; k++) {
         const bDate = Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'yyyy-MM-dd');
         const bTime = Number(Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HHmm'));
-        if (bDate === logDateStr && bTime >= Math.max(930, sigTimeNum) && bTime <= 1530) {
-          const cVal = Number(closes[k]), hVal = Number(highs[k]), lVal = Number(lows[k]);
-          if (isFinite(cVal) && cVal > 0) {
-            forwardBars.push({
-              timeNum: bTime,
-              timeStr: Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HH:mm'),
-              c: cVal,
-              h: hVal || cVal,
-              l: lVal || cVal
-            });
+        if (bDate === logDateStr && bTime >= 915 && bTime <= 1530) {
+          anySessionBarsCount++;
+          if (bTime >= Math.max(930, sigTimeNum)) {
+            const cVal = Number(closes[k]), hVal = Number(highs[k]), lVal = Number(lows[k]);
+            if (isFinite(cVal) && cVal > 0) {
+              forwardBars.push({
+                timeNum: bTime,
+                timeStr: Utilities.formatDate(new Date(ts[k] * 1000), CFG.TZ, 'HH:mm'),
+                c: cVal,
+                h: hVal || cVal,
+                l: lVal || cVal
+              });
+            }
           }
         }
       }
 
-      if (forwardBars.length < 1) return;
+      if (forwardBars.length < 1) {
+        // Past day with zero forward market bars (either weekend/holiday or post-market 15:52+ log) -> Void cleanly
+        if (logDateStr < todayStr) {
+          const voidReason = (anySessionBarsCount === 0)
+            ? 'MARKET CLOSED (WEEKEND / HOLIDAY)'
+            : 'POST-MARKET LOG (AFTER 15:30 CLOSE)';
+          r[15] = 'VOID';
+          r[16] = voidReason;
+          r[17] = round_(entry, 2);
+          r[18] = 'N/A';
+          r[19] = 0;
+          r[20] = 0;
+          r[21] = 'VOID';
+          r[22] = 'Auto-closed invalid session entry: ' + voidReason;
+          updatedCount++;
+        }
+        return;
+      }
 
       let outcomeType = 'OPEN';
       let exitPrice = 0;
