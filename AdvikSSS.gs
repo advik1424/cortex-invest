@@ -655,9 +655,9 @@ function startIntradayScan(isManual = false) {
           // 1. Prior Day Metrics & Central Pivot Range (CPR)
           let pdh = 0, pdl = 0, pdc = 0, pivotP = 0, pivotBC = 0, pivotTC = 0, cprTop = 0, cprBottom = 0, cprWidthPct = 0, isNarrowCpr = false, cprLabel = 'NEUTRAL';
           if (prevBars && prevBars.length >= 5) {
-            pdh = max_(prevBars.map(bar => bar.h));
-            pdl = min_(prevBars.map(bar => bar.l));
-            pdc = prevBars[prevBars.length - 1].c;
+            pdh = round_(max_(prevBars.map(bar => bar.h)), 2);
+            pdl = round_(min_(prevBars.map(bar => bar.l)), 2);
+            pdc = round_(prevBars[prevBars.length - 1].c, 2);
             pivotP = round_((pdh + pdl + pdc) / 3, 2);
             pivotBC = round_((pdh + pdl) / 2, 2);
             pivotTC = round_((pivotP - pivotBC) + pivotP, 2);
@@ -912,7 +912,8 @@ function startIntradayScan(isManual = false) {
                 signal = '🟢 STRONG BUY (INST.)';
                 advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Delta ' + buyVolPct + '%]';
               } else {
-                signal = '🟢 BUY SETUP';
+                signal = '⚪ AVOID (LOW SCORE ' + score + ')';
+                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 82 institutional threshold.';
               }
             } else { // SHORT SIGNALS
               if (riskPct < 0.55 || riskPct > 1.75) {
@@ -952,7 +953,8 @@ function startIntradayScan(isManual = false) {
                 signal = '🔴 STRONG SELL (SHORT)';
                 advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Sell Delta ' + round_(100 - buyVolPct, 1) + '%]';
               } else {
-                signal = '🔴 SELL SETUP';
+                signal = '⚪ AVOID (LOW SCORE ' + score + ')';
+                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 82 institutional threshold.';
               }
             }
 
@@ -1310,7 +1312,12 @@ function saveTodayIntradayFound_(list) {
 
 function updateTodayIntradayFound_(candidates, alertStatusMap) {
   const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
-  const existing = getTodayIntradayFound_();
+  // Remove any stale sub-75 unconfirmed setups (e.g. score 65 watchlist hits that were never sent or logged)
+  const existing = getTodayIntradayFound_().filter(item => {
+    const sc = Number(item.score) || 0;
+    const tg = String(item.telegramStatus || '');
+    return sc >= 75 || tg.indexOf('SENT') >= 0 || String(item.liveStatus || '').indexOf('CLOSED') >= 0 || String(item.liveStatus || '').indexOf('MIS') >= 0;
+  });
   const seenKeys = new Set();
   existing.forEach(item => {
     const k = String(item.symbol || '').toUpperCase() + '_' + String(item.side || 'BUY').toUpperCase();
@@ -1319,11 +1326,18 @@ function updateTodayIntradayFound_(candidates, alertStatusMap) {
 
   if (candidates && candidates.length) {
     candidates.forEach(c => {
+      if (existing.length >= 4) return;
       const sig = String(c.signal || '');
-      const isAvoid = sig.indexOf('AVOID') >= 0 || sig.indexOf('WATCH') >= 0 ||
-        String(c.advisory || '').indexOf('REJECTED') >= 0 ||
-        String(c.advisory || '').indexOf('BLOCKED') >= 0;
+      const adv = String(c.advisory || '');
+      const isAvoid = sig.indexOf('AVOID') >= 0 || sig.indexOf('WATCH') >= 0 || sig.indexOf('TRAP') >= 0 ||
+        adv.indexOf('REJECTED') >= 0 || adv.indexOf('BLOCKED') >= 0;
       if (isAvoid) return;
+
+      const numVol = parseFloat(String(c.volRatio || '0').replace(/[^0-9.]/g, '')) || 0;
+      const isMidChop = adv.indexOf('[MID-DAY CHOP]') >= 0;
+      if (Number(c.cmp) < 80 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 1) return;
+      if (Number(c.score) < 82 || numVol < 1.60) return;
+      if (isMidChop && (Number(c.score) < 88 || numVol < 1.90)) return;
 
       const side = String(c.setupType || '').indexOf('SELL') >= 0 || sig.indexOf('SELL') >= 0 ? 'SELL' : 'BUY';
       const sym = String(c.symbol || '').trim().toUpperCase();
@@ -1353,7 +1367,7 @@ function updateTodayIntradayFound_(candidates, alertStatusMap) {
           maxRisk: c.maxRisk,
           vwap: round_(c.vwap, 2),
           volRatio: c.volRatio,
-          telegramStatus: tgInfo || 'ℹ️ FOUND (PENDING/BELOW SCORE)',
+          telegramStatus: tgInfo || '✅ CONFIRMED',
           liveStatus: '🟢 OPEN / ACTIVE',
           advisory: c.advisory
         });
@@ -5535,8 +5549,16 @@ function syncTodayFoundFromBacktestRows_(rows, dispRows, todayStr) {
   });
 
   if (!Object.keys(updates).length) return;
-  const todayList = getTodayIntradayFound_();
-  let changed = false;
+  const rawList = getTodayIntradayFound_();
+  // Prune any orphaned un-triggered sub-75 entries (like Score 65 watchlist hits) that never entered INTRADAY_BACKTEST
+  const todayList = rawList.filter(item => {
+    const sym = String(item.symbol || '').toUpperCase();
+    if (updates[sym]) return true;
+    const sc = Number(item.score) || 0;
+    const tg = String(item.telegramStatus || '');
+    return sc >= 78 || tg.indexOf('SENT') >= 0;
+  });
+  let changed = (todayList.length !== rawList.length);
   todayList.forEach(item => {
     const st = updates[String(item.symbol || '').toUpperCase()];
     if (st && item.liveStatus !== st) {
@@ -5547,9 +5569,7 @@ function syncTodayFoundFromBacktestRows_(rows, dispRows, todayStr) {
   if (changed) {
     saveTodayIntradayFound_(todayList);
   }
-  if (todayList.length) {
-    renderTodayTradeFoundSection_(sheet_('INTRADAY_DASHBOARD'), todayList);
-  }
+  renderTodayTradeFoundSection_(sheet_('INTRADAY_DASHBOARD'), todayList);
 }
 
 /**
@@ -6994,7 +7014,7 @@ function dispatchIntradayAlerts_(topSetups, isManual = false) {
     return statusMap;
   }
 
-  const minScore = Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', 75));
+  const minScore = Math.max(80, Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', 80)));
   const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyyMMdd');
   const nowHHmm = Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm');
   const sp = PropertiesService.getScriptProperties();
