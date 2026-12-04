@@ -873,11 +873,15 @@ function startIntradayScan(isManual = false) {
             const riskPct = cmp > 0 ? (riskPerShare / cmp) * 100 : 0;
 
             let signal = 'WATCH';
+            const isEarlyFakeoutWindow = (nowTime < 1000);
             if (side === 'BUY') {
-              const isSectorAlpha = (dayChangePct >= 0.7) && (recentVolRatio >= 1.60);
+              const isExtremeAlpha = (dayChangePct >= 1.5) && (recentVolRatio >= 3.00) && (score >= 95);
               if (riskPct < 0.55 || riskPct > 1.75) {
                 signal = '⚪ AVOID (NOISY SL)';
                 advisory = 'ZERO-NOISE REJECTED: Stop loss (' + round_(riskPct, 2) + '%) outside strict 0.55%–1.75% intraday band.';
+              } else if (isEarlyFakeoutWindow && (riskPct < 0.75 || recentVolRatio < 2.00)) {
+                signal = '⚪ AVOID (OPENING WICK TRAP)';
+                advisory = 'ZERO-NOISE REJECTED: Pre-10:00 AM entries require SL >= 0.75% & Volume >= 2.0x to avoid morning liquidity sweeps.';
               } else if (gapPct > 2.5 || dayChangePct > 3.5) {
                 signal = '🟡 AVOID (EXTENDED / GAP)';
                 advisory = 'ZERO-NOISE REJECTED: Stock already extended (Day ' + round_(dayChangePct, 1) + '% / Gap ' + gapPct + '%); high pullback risk.';
@@ -899,15 +903,15 @@ function startIntradayScan(isManual = false) {
               } else if (buyVolPct < 54.0) {
                 signal = '⚪ AVOID (WEAK ORDER FLOW)';
                 advisory = 'ZERO-NOISE REJECTED: Cumulative Buy Volume Delta (' + buyVolPct + '%) < 54% buyer dominance.';
-              } else if (niftyStatus.isBearish && !isSectorAlpha) {
-                signal = '⚪ AVOID (NIFTY HEADWIND)';
-                advisory = 'ZERO-NOISE BLOCKED: Broad market falling (' + niftyStatus.label + '). High false breakout risk.';
+              } else if (!niftyStatus.isBullish && !isExtremeAlpha) {
+                signal = '⚪ AVOID (NO NIFTY TAILWIND)';
+                advisory = 'ZERO-NOISE BLOCKED: Nifty not in confirmed Bullish Tailwind (' + niftyStatus.label + '); choppy-market long whipsaw blocked.';
               } else if (recentVolRatio < 1.60) {
                 signal = '⚪ AVOID (LOW VOLUME)';
                 advisory = 'ZERO-NOISE REJECTED: Breakout volume (' + recentVolRatio + 'x) below strict 1.60x institutional threshold.';
-              } else if (isMidDayChop && (score < 88 || recentVolRatio < 1.90)) {
+              } else if (isMidDayChop && (score < 92 || recentVolRatio < 2.50)) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
-                advisory = 'ZERO-NOISE BLOCKED: Mid-day chop window (11:30–13:15) requires elite score >= 88 & 1.9x Vol.';
+                advisory = 'ZERO-NOISE BLOCKED: Mid-day chop window (11:30–13:15) requires elite score >= 92 & 2.5x Vol.';
               } else if (score >= 82) {
                 signal = '🟢 STRONG BUY (INST.)';
                 advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Delta ' + buyVolPct + '%]';
@@ -916,9 +920,13 @@ function startIntradayScan(isManual = false) {
                 advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 82 institutional threshold.';
               }
             } else { // SHORT SIGNALS
+              const isExtremeDump = (dayChangePct <= -1.5) && (recentVolRatio >= 3.00) && (score >= 95);
               if (riskPct < 0.55 || riskPct > 1.75) {
                 signal = '⚪ AVOID (NOISY SL)';
                 advisory = 'ZERO-NOISE REJECTED: Stop loss (' + round_(riskPct, 2) + '%) outside strict 0.55%–1.75% intraday band.';
+              } else if (isEarlyFakeoutWindow && (riskPct < 0.75 || recentVolRatio < 2.00)) {
+                signal = '⚪ AVOID (OPENING WICK TRAP)';
+                advisory = 'ZERO-NOISE REJECTED: Pre-10:00 AM shorts require SL >= 0.75% & Volume >= 2.0x to avoid morning whipsaws.';
               } else if (gapPct < -2.5 || dayChangePct < -3.5) {
                 signal = '🟡 AVOID (EXTENDED / GAP)';
                 advisory = 'ZERO-NOISE REJECTED: Stock already dumped (Day ' + round_(dayChangePct, 1) + '% / Gap ' + gapPct + '%); snapback risk.';
@@ -940,15 +948,15 @@ function startIntradayScan(isManual = false) {
               } else if (buyVolPct > 46.0) {
                 signal = '⚪ AVOID (BUYER ABSORPTION)';
                 advisory = 'ZERO-NOISE REJECTED: Buy Volume Delta (' + buyVolPct + '%) > 46%; sellers lack full control.';
-              } else if (niftyStatus.isBullish) {
-                signal = '⚪ AVOID (NIFTY TAILWIND)';
-                advisory = 'ZERO-NOISE BLOCKED: Broad market rallying (' + niftyStatus.label + '). Shorting prohibited.';
+              } else if (!niftyStatus.isBearish && !isExtremeDump) {
+                signal = '⚪ AVOID (NO NIFTY HEADWIND)';
+                advisory = 'ZERO-NOISE BLOCKED: Nifty not in confirmed Bearish Headwind (' + niftyStatus.label + '); choppy-market short whipsaw blocked.';
               } else if (recentVolRatio < 1.60) {
                 signal = '⚪ AVOID (LOW VOLUME)';
                 advisory = 'ZERO-NOISE REJECTED: Breakdown volume (' + recentVolRatio + 'x) below strict 1.60x institutional threshold.';
-              } else if (isMidDayChop && (score < 88 || recentVolRatio < 1.90)) {
+              } else if (isMidDayChop && (score < 92 || recentVolRatio < 2.50)) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
-                advisory = 'ZERO-NOISE BLOCKED: Mid-day chop window (11:30–13:15) requires elite score >= 88 & 1.9x Vol.';
+                advisory = 'ZERO-NOISE BLOCKED: Mid-day chop window (11:30–13:15) requires elite score >= 92 & 2.5x Vol.';
               } else if (score >= 82) {
                 signal = '🔴 STRONG SELL (SHORT)';
                 advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Sell Delta ' + round_(100 - buyVolPct, 1) + '%]';
@@ -1014,9 +1022,9 @@ function startIntradayScan(isManual = false) {
     const nowTimeCheck = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
     const isLiveLogWindow = isWeekday_() && nowTimeCheck >= 930 && nowTimeCheck <= 1515;
     if (isLiveLogWindow) {
-      logIntradaySetupsToBacktest_(topIntraday);
-      const alertStatusMap = dispatchIntradayAlerts_(intradayCandidates, manualRun) || {};
-      const todayFoundTrades = updateTodayIntradayFound_(intradayCandidates, alertStatusMap);
+      const approvedTrades = logIntradaySetupsToBacktest_(topIntraday);
+      const alertStatusMap = dispatchIntradayAlerts_(approvedTrades, manualRun) || {};
+      const todayFoundTrades = updateTodayIntradayFound_(approvedTrades, alertStatusMap);
       writeIntradayDashboard_(topIntraday, todayFoundTrades, niftyStatus, watchlistMeta);
     } else {
       const todayFoundTrades = getTodayIntradayFound_();
@@ -1320,8 +1328,8 @@ function updateTodayIntradayFound_(candidates, alertStatusMap) {
   });
   const seenKeys = new Set();
   existing.forEach(item => {
-    const k = String(item.symbol || '').toUpperCase() + '_' + String(item.side || 'BUY').toUpperCase();
-    seenKeys.add(k);
+    const k = String(item.symbol || '').trim().toUpperCase();
+    if (k) seenKeys.add(k);
   });
 
   if (candidates && candidates.length) {
@@ -1337,11 +1345,11 @@ function updateTodayIntradayFound_(candidates, alertStatusMap) {
       const isMidChop = adv.indexOf('[MID-DAY CHOP]') >= 0;
       if (Number(c.cmp) < 80 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 1) return;
       if (Number(c.score) < 82 || numVol < 1.60) return;
-      if (isMidChop && (Number(c.score) < 88 || numVol < 1.90)) return;
+      if (isMidChop && (Number(c.score) < 92 || numVol < 2.50)) return;
 
       const side = String(c.setupType || '').indexOf('SELL') >= 0 || sig.indexOf('SELL') >= 0 ? 'SELL' : 'BUY';
       const sym = String(c.symbol || '').trim().toUpperCase();
-      const key = sym + '_' + side;
+      const key = sym; // Strict MAX 1 trade per symbol per day (prevents BUY->SELL double whipsaw like ICICIGI)
 
       const tgInfo = (alertStatusMap && alertStatusMap[sym]) ? alertStatusMap[sym] : null;
       if (!seenKeys.has(key)) {
@@ -1373,7 +1381,7 @@ function updateTodayIntradayFound_(candidates, alertStatusMap) {
         });
       } else if (tgInfo) {
         // Update Telegram status if it changed from pending/failed to SENT
-        const idx = existing.findIndex(item => (String(item.symbol).toUpperCase() + '_' + String(item.side).toUpperCase()) === key);
+        const idx = existing.findIndex(item => String(item.symbol || '').trim().toUpperCase() === key);
         if (idx >= 0 && String(existing[idx].telegramStatus).indexOf('SENT') === -1 && String(tgInfo).indexOf('SENT') >= 0) {
           existing[idx].telegramStatus = tgInfo;
         }
@@ -4897,11 +4905,12 @@ function setupPerformanceDashboardLayout_() {
  * Automatically logs qualified intraday recommendations into INTRADAY_BACKTEST sheet.
  */
 function logIntradaySetupsToBacktest_(candidates) {
-  if (!candidates || !candidates.length) return;
+  if (!candidates || !candidates.length) return [];
+  const approvedForSession = [];
   try {
     // Strictly prevent post-market / weekend manual scans from logging fake OPEN trades into INTRADAY_BACKTEST
     const nowHHMM = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
-    if (!isWeekday_() || nowHHMM < 930 || nowHHMM > 1515) return;
+    if (!isWeekday_() || nowHHMM < 930 || nowHHMM > 1515) return approvedForSession;
 
     const sh = sheet_('INTRADAY_BACKTEST');
     const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
@@ -4910,6 +4919,7 @@ function logIntradaySetupsToBacktest_(candidates) {
     const existingRows = existingRange ? existingRange.getValues() : [];
     const existingDisp = existingRange ? existingRange.getDisplayValues() : [];
     const seenToday = new Set();
+    const seenSectors = new Set();
     let todayCount = 0;
     let lossesToday = 0;
     let netPnlToday = 0;
@@ -4919,8 +4929,12 @@ function logIntradaySetupsToBacktest_(candidates) {
         const dStr = parseSheetDateYMD_(r[1], (existingDisp[idx] || [])[1]);
         if (dStr === todayStr) {
           seenToday.add(String(r[3] || '').trim().toUpperCase());
+          const sec = String(r[5] || '').trim().toUpperCase();
           const st = String(r[15] || '').trim().toUpperCase();
-          if (st !== 'VOID') todayCount++;
+          if (st !== 'VOID') {
+            todayCount++;
+            if (sec) seenSectors.add(sec);
+          }
           const pnl = Number(r[20]) || 0;
           const res = String(r[21] || '').trim().toUpperCase();
           if (st.indexOf('CLOSED') >= 0) {
@@ -4931,22 +4945,25 @@ function logIntradaySetupsToBacktest_(candidates) {
       } catch(e) {}
     });
 
-    // Daily Capital Protection Circuit Breaker: Max 4 high-conviction trades/day & stop if 2 Stop Losses already hit today
+    // Daily Capital Protection Circuit Breaker: Max 4 elite trades/day & stop if 2 Stop Losses already hit today
     const accountCapital = Number(getSetting_('ACCOUNT_CAPITAL', CFG.ACCOUNT_CAPITAL || 500000));
     const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 0.5));
     const dailyMaxLossLimit = -Math.round(accountCapital * (intradayRiskPct / 100) * 1.8);
     if (lossesToday >= 2 || netPnlToday <= dailyMaxLossLimit || todayCount >= 4) {
       log_('INFO', 'logIntradaySetupsToBacktest_', 'Daily Intraday Risk Guard active (Trades: ' + todayCount + ', Losses: ' + lossesToday + ', Net P&L: ₹' + netPnlToday + '). No new trades.');
-      return;
+      return approvedForSession;
     }
 
     const newRows = [];
+    let waveAdded = 0;
     let logId = sh.getLastRow();
 
     candidates.forEach(c => {
-      if (todayCount >= 4) return;
+      if (todayCount >= 4 || waveAdded >= 2) return;
       const sym = String(c.symbol || '').trim().toUpperCase();
+      const sec = String(c.sector || '').trim().toUpperCase();
       if (!sym || seenToday.has(sym)) return;
+      if (sec && seenSectors.has(sec)) return; // Max 1 trade per sector per day (prevents double correlated loss)
       const sigStr = String(c.signal || '');
       const advStr = String(c.advisory || '');
       if (sigStr.indexOf('AVOID') >= 0 || sigStr.indexOf('TRAP') >= 0 || sigStr.indexOf('WATCH') >= 0) return;
@@ -4954,12 +4971,15 @@ function logIntradaySetupsToBacktest_(candidates) {
       const numVol = parseFloat(String(c.volRatio || '0').replace(/[^0-9.]/g, '')) || 0;
       // Ensure ONLY elite, strictly risk-bounded setups enter INTRADAY_BACKTEST
       if (Number(c.cmp) < 80 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 1) return;
-      if (isMidChop && (Number(c.score) < 88 || numVol < 1.90)) return;
+      if (isMidChop && (Number(c.score) < 92 || numVol < 2.50)) return;
       if (numVol < 1.60 || Number(c.score) < 82) return;
 
       seenToday.add(sym);
+      if (sec) seenSectors.add(sec);
       todayCount++;
+      waveAdded++;
       logId++;
+      approvedForSession.push(c);
       newRows.push([
         'INT-' + logId,
         todayStr,
@@ -4995,6 +5015,7 @@ function logIntradaySetupsToBacktest_(candidates) {
   } catch(e) {
     log_('WARN', 'logIntradaySetupsToBacktest_', e.message);
   }
+  return approvedForSession;
 }
 
 
@@ -6216,10 +6237,12 @@ function runRealIntradayBacktest() {
             const riskPct = (riskPerShare / entry) * 100;
             if (riskPerShare <= 0 || riskPct < 0.55 || riskPct > 1.75) continue;
 
+            if (bar.tNum < 1000 && (riskPct < 0.75 || volRatio < 2.00)) continue;
+
             if (volRatio >= 2.0) score += 10; else score += 6;
             score = Math.min(100, score);
             if (score < 82) continue;
-            if (isMidChop && (score < 88 || volRatio < 1.90)) continue;
+            if (isMidChop && (score < 92 || volRatio < 2.50)) continue;
             const maxQtyByExp = Math.max(1, Math.floor((accountCapital * 0.50) / entry));
             const qty = Math.max(1, Math.min(Math.floor(riskBudget / riskPerShare), maxQtyByExp));
             const t1 = side === 'BUY' ? round_(entry + 1.5 * riskPerShare, 2) : round_(entry - 1.5 * riskPerShare, 2);
