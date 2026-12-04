@@ -45,8 +45,8 @@ const CFG = {
   TOP_SECTORS: 4,
   TOP_STOCKS_PER_SECTOR: 3,
   MARKET_ALPHA_ADDONS: 8,
-  MAX_DASHBOARD_STOCKS: 22,
-  MAX_SWING_PRICE: 3000,      // Max share price in INR for swing trading
+  MAX_DASHBOARD_STOCKS: 15,   // Top 15 highest-conviction Swing candidates
+  MAX_SWING_PRICE: 2500,      // Max share price in INR for ₹50K Swing allocation (₹60–₹2,500)
   INCUMBENT_ADVANTAGE_SCORE: 6.0,
   MAX_BREAKOUT_CHASE_PCT: 2.5,
   MAX_LT_DASHBOARD_STOCKS: 10,// Strictly Top 10 curated value buy recommendations
@@ -72,15 +72,16 @@ const CFG = {
   BENCHMARK: '^NSEI',
   MAX_EXEC_TIME_MS: 4 * 60 * 1000,    // 4-minute execution budget
   MAX_LOG_ROWS: 500,
-  ACCOUNT_CAPITAL: 500000,            // ₹5,00,000 default Swing / Long-Term capital
-  RISK_PER_TRADE_PCT: 1.0,            // 1% risk per swing trade (₹5,000)
+  ACCOUNT_CAPITAL: 500000,            // ₹5,00,000 default Long-Term / Portfolio capital
+  SWING_CAPITAL: 50000,               // ₹50,000 dedicated Total Swing Trading Budget (1x Cash)
+  RISK_PER_TRADE_PCT: 1.5,            // 1.5% risk per swing trade (₹750 max SL on ₹50K)
   INTRADAY_CAPITAL: 20000,            // ₹20,000 dedicated Total Intraday Budget
   INTRADAY_RISK_PCT: 2.0,             // 2.0% risk per intraday trade (₹400 max SL on ₹20K)
   INTRADAY_DAILY_MAX_LOSS: 800,       // 4.0% hard daily max loss circuit breaker (₹800/day = 2 losses)
   INTRADAY_MARGIN_LEVERAGE: 5,        // Standard 5x MIS broker leverage (Max ₹10,000 margin/trade = ₹50,000 exposure)
-  MAX_ALLOCATION_PCT: 20.0,          // Max 20% capital in any single stock
-  MAX_CONCURRENT_POSITIONS: 6,
-  PORTFOLIO_RISK_CAP_PCT: 6.0,
+  MAX_ALLOCATION_PCT: 25.0,           // Max 25% Swing capital per stock (₹12,500 max on ₹50K -> up to 4 positions)
+  MAX_CONCURRENT_POSITIONS: 4,        // Max 4 concurrent live Swing trades inside ₹50K cash budget
+  PORTFOLIO_RISK_CAP_PCT: 6.0,        // Max 6% open Swing risk (₹3,000 across 4 slots)
   TIME_STOP_DAYS: 15,
   SHEETS: {
     PERFORMANCE_DASHBOARD: 'PERFORMANCE_DASHBOARD',
@@ -2750,10 +2751,15 @@ function setupDashboardLayout_() {
   sh.getRange('D2').setValue('BULLISH (Full Size)').setFontWeight('bold').setFontColor('#137333');
   sh.getRange('E2').setValue('Nifty 200 SMA:').setFontWeight('bold');
   sh.getRange('F2').setValue('Active').setFontWeight('bold').setFontColor('#1A73E8');
-  sh.getRange('G2').setValue('Risk / Trade:').setFontWeight('bold');
-  sh.getRange('H2').setValue('1.0%').setFontWeight('bold');
-  sh.getRange('I2').setValue('Trade Rules:').setFontWeight('bold');
-  sh.getRange('J2:X2').merge().setValue('Price Capped ≤ ₹3,000 | Top 4 Themes (12 Stocks) + 8-10 Market Alpha & IPOs | Max 5-6 Open Positions (Risk <=6%) | BE @ +1R | 15-Day Stop')
+  const swCap = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
+  const swMaxAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 25.0));
+  const swMaxPerTrade = Math.round(swCap * (swMaxAllocPct / 100));
+  const swMaxPos = Number(getSetting_('MAX_CONCURRENT_POSITIONS', CFG.MAX_CONCURRENT_POSITIONS || 4));
+  const swMaxPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 2500));
+  sh.getRange('G2').setValue('Swing Pool:').setFontWeight('bold');
+  sh.getRange('H2').setValue('1.5%').setFontWeight('bold');
+  sh.getRange('I2').setValue('Money Rules:').setFontWeight('bold');
+  sh.getRange('J2:X2').merge().setValue('₹' + swCap.toLocaleString('en-IN') + ' Pool | Max ₹' + swMaxPerTrade.toLocaleString('en-IN') + '/Stock (' + swMaxAllocPct + '%) | Max ' + swMaxPos + ' Open Positions (1/Sector, Risk <= 6%) | Price ₹60–₹' + swMaxPrice.toLocaleString('en-IN') + ' | Score >= 72 & RS >= 0 | BE @ +1R')
     .setFontColor('#5F6368').setFontStyle('italic');
 
   sh.getRange(4, 1, 1, HEADERS.DASHBOARD.length).setValues([HEADERS.DASHBOARD]);
@@ -3118,6 +3124,7 @@ function getExistingDailySignals_() {
 }
 
 function finalizeDailyScan_() {
+  try { ensureAlertSettingsExist_(); } catch(e) {}
   const data = readCache_('DAILY');
   const validSetups = [
     'IPO BASE BREAKOUT', 'MULTI-YEAR BREAKOUT', '52W BREAKOUT', 'BREAKOUT RETEST',
@@ -3128,11 +3135,12 @@ function finalizeDailyScan_() {
   const benchInfo = getBenchmarkAnalysis_();
   const isBearRegime = benchInfo.regime.indexOf('BEAR') >= 0;
   const isCautionRegime = benchInfo.regime.indexOf('CAUTION') >= 0;
-  const minScoreTheme = isBearRegime ? 78 : (isCautionRegime ? 70 : 68);
-  const minScoreAlpha = isBearRegime ? 82 : (isCautionRegime ? 76 : 74);
+  // Tighter ₹50K selectivity: Theme Leaders require 72+ (Bull) & positive RS vs Nifty; Market Alpha requires 78+
+  const minScoreTheme = isBearRegime ? 82 : (isCautionRegime ? 76 : 72);
+  const minScoreAlpha = isBearRegime ? 86 : (isCautionRegime ? 80 : 78);
   const earningsMap = getUpcomingEarningsMap_();
-  const maxSwingPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 3000));
-  const minSwingPrice = Math.max(40, Number(getSetting_('MIN_PRICE', 40)));
+  const maxSwingPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 2500));
+  const minSwingPrice = Math.max(60, Number(getSetting_('MIN_PRICE', 60)));
   const minSwingTurnover = Math.max(50000000, Number(CFG.MIN_AVG_TURNOVER_SWING || 50000000)); // ₹5 Crore institutional floor
   const incumbentAdvantage = Number(getSetting_('INCUMBENT_ADVANTAGE_SCORE', CFG.INCUMBENT_ADVANTAGE_SCORE || 6.0));
 
@@ -3150,8 +3158,8 @@ function finalizeDailyScan_() {
       String(x.signalType || '').indexOf('AVOID') === -1;
   });
 
-  // High-conviction qualified pool for Theme Leaders (allows mild consolidation RS >= -3.0)
-  const qualified = stage2Pool.filter(x => Number(x.score) >= minScoreTheme && Number(x.relStrength21) >= -3.0);
+  // High-conviction qualified pool: Theme Leaders & Alpha must outperform Nifty (RS >= 0) on ₹50K budget
+  const qualified = stage2Pool.filter(x => Number(x.score) >= minScoreTheme && Number(x.relStrength21) >= 0 && Number(x.rsi) <= 71);
 
   const existingSignals = getExistingDailySignals_();
   const todayDataMap = {};
@@ -3295,13 +3303,12 @@ function finalizeDailyScan_() {
     chosenSymbols.add(sym);
   }
 
-  // Adaptive Practical Safety Valve: Never return a zero/near-empty Swing dashboard in normal markets!
-  // If strict Market Alpha left < 10 practical picks, gracefully fill from best Stage-2 setups (Score >= 64)
-  if (!isBearRegime && finalCandidates.length < 10) {
+  // Adaptive Practical Safety Valve: If strict Market Alpha left < 6 watchlist picks in non-bear markets, fill up to 8 from top Stage-2 setups (Score >= 70, RS >= -1)
+  if (!isBearRegime && finalCandidates.length < 6) {
     const practicalBackfill = stage2Pool
-      .filter(x => !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()) && Number(x.score) >= 64)
+      .filter(x => !chosenSymbols.has(String(x.symbol || '').trim().toUpperCase()) && Number(x.score) >= 70 && Number(x.relStrength21) >= -1.0 && Number(x.rsi) <= 71)
       .sort((a, b) => Number(b.score) - Number(a.score));
-    for (let i = 0; i < practicalBackfill.length && finalCandidates.length < 12; i++) {
+    for (let i = 0; i < practicalBackfill.length && finalCandidates.length < 8; i++) {
       const item = practicalBackfill[i];
       const sym = String(item.symbol || '').trim().toUpperCase();
       if (!sym || chosenSymbols.has(sym)) continue;
@@ -3324,12 +3331,15 @@ function finalizeDailyScan_() {
     }
   });
 
-  const accountCapital = Number(getSetting_('ACCOUNT_CAPITAL', CFG.ACCOUNT_CAPITAL || 500000));
-  const baseRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.0));
-  const maxAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 20.0));
+  const swingCapital = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
+  const baseRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
+  const maxAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 25.0));
+  const maxConcurrentPos = Number(getSetting_('MAX_CONCURRENT_POSITIONS', CFG.MAX_CONCURRENT_POSITIONS || 4));
+  const maxPortfolioRiskCapPct = Number(getSetting_('PORTFOLIO_RISK_CAP_PCT', CFG.PORTFOLIO_RISK_CAP_PCT || 6.0));
   const effectiveRiskPct = baseRiskPct * (benchInfo.positionScale || 1.0);
-  const riskBudget = Math.round(accountCapital * (effectiveRiskPct / 100));
-  const maxStockCapital = accountCapital * (maxAllocPct / 100);
+  const riskBudget = Math.round(swingCapital * (effectiveRiskPct / 100)); // ₹750 max risk per trade on ₹50K
+  const maxStockCapital = Math.round(swingCapital * (maxAllocPct / 100)); // ₹12,500 max cash allocation per trade on ₹50K
+  const maxTotalSwingRisk = Math.round(swingCapital * (maxPortfolioRiskCapPct / 100)); // ₹3,000 max open portfolio risk
   const dateStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
 
   const rows = uniqueCandidates.map((x, i) => {
@@ -3390,15 +3400,16 @@ function finalizeDailyScan_() {
         tradeRiskAmt = Math.round(tradeQty * perShareRisk);
       }
 
-      const isBullishRsi = rsiVal >= 44 && rsiVal <= 72;
-      const isSolidScore = scoreVal >= (isBearRegime ? minScoreTheme : 64);
+      const isBullishRsi = rsiVal >= 45 && rsiVal <= 71;
+      const isSolidScore = scoreVal >= (isBearRegime ? minScoreTheme : 72);
+      const isChargeEfficient = (tradeQty >= 2) && (tradeRiskAmt >= 200);
       const isEarningsRisk = Boolean(earningsMap[x.symbol]);
 
       if (isEarningsRisk) {
         signal = 'WATCH (EARNINGS)';
       } else if (entry > maxBuyPrice) {
         signal = 'WATCH (EXTENDED / LATE)';
-      } else if (isBullishRsi && isSolidScore && rr >= CFG.MIN_RR) {
+      } else if (isBullishRsi && isSolidScore && rr >= CFG.MIN_RR && isChargeEfficient) {
         signal = isBearRegime ? 'BUY (HALF SIZE)' : 'BUY SETUP';
       } else {
         signal = 'WATCH';
@@ -3425,6 +3436,76 @@ function finalizeDailyScan_() {
     ];
   });
 
+  // 🛡️ ₹50,000 SWING MONEY MANAGEMENT & LIVE SLOT ALLOCATOR:
+  // Track open cash & slots in TRADE_HISTORY so total deployed Swing capital NEVER exceeds ₹50,000 / 4 slots / 6% open risk!
+  let openSlots = 0;
+  let openCapital = 0;
+  let openRisk = 0;
+  const openSymbols = new Set();
+  const openSectors = new Set();
+  try {
+    const shHistCheck = sheet_('TRADE_HISTORY');
+    if (shHistCheck && shHistCheck.getLastRow() > 1) {
+      const hVals = shHistCheck.getRange(2, 1, shHistCheck.getLastRow() - 1, HEADERS.TRADE_HISTORY.length).getValues();
+      hVals.forEach(hr => {
+        const st = String(hr[15] || '').trim().toUpperCase();
+        if (st.indexOf('OPEN') >= 0 || st === 'PENDING') {
+          const hSym = String(hr[2] || '').trim().toUpperCase();
+          const hSec = String(hr[4] || '').trim().toUpperCase();
+          const hQty = Number(hr[13]) || 0;
+          const hEnt = Number(hr[9]) || 0;
+          const hRsk = Number(hr[14]) || 0;
+          openSlots++;
+          openCapital += Math.round(hQty * hEnt);
+          openRisk += hRsk;
+          if (hSym) openSymbols.add(hSym);
+          if (hSec) openSectors.add(hSec);
+        }
+      });
+    }
+  } catch(e) {}
+
+  // Prioritize Theme Leaders & highest Score among eligible new BUY setups
+  const eligibleNewIndices = [];
+  rows.forEach((r, idx) => {
+    const sigStr = String(r[7] || '');
+    if (!uniqueCandidates[idx].isIncumbent && sigStr.indexOf('BUY') >= 0) {
+      eligibleNewIndices.push(idx);
+    }
+  });
+  eligibleNewIndices.sort((a, b) => {
+    const aTheme = String(rows[a][5] || '').indexOf('THEME LEADER') >= 0 ? 5 : 0;
+    const bTheme = String(rows[b][5] || '').indexOf('THEME LEADER') >= 0 ? 5 : 0;
+    return (Number(rows[b][8]) + bTheme) - (Number(rows[a][8]) + aTheme);
+  });
+
+  const approvedNewSet = new Set();
+  eligibleNewIndices.forEach(idx => {
+    const r = rows[idx];
+    const sym = String(r[2] || '').trim().toUpperCase();
+    const sec = String(r[4] || '').trim().toUpperCase();
+    const capNeeded = Number(r[14]) || 0;
+    const riskNeeded = Number(r[15]) || 0;
+    if (openSymbols.has(sym)) {
+      r[7] = 'WATCH (ALREADY HELD)';
+      return;
+    }
+    if (sec && openSectors.has(sec)) {
+      r[7] = 'STANDBY (SECTOR HELD)';
+      return;
+    }
+    if (openSlots >= maxConcurrentPos || (openCapital + capNeeded > swingCapital) || (openRisk + riskNeeded > maxTotalSwingRisk)) {
+      r[7] = 'STANDBY (₹50K POOL FULL)';
+      return;
+    }
+    openSlots++;
+    openCapital += capNeeded;
+    openRisk += riskNeeded;
+    openSymbols.add(sym);
+    if (sec) openSectors.add(sec);
+    approvedNewSet.add(idx);
+  });
+
   const shDaily = sheet_('DAILY_SIGNALS');
   if (shDaily.getLastRow() > 1) {
     shDaily.getRange(2, 1, shDaily.getLastRow() - 1, shDaily.getLastColumn()).clearContent();
@@ -3433,7 +3514,7 @@ function finalizeDailyScan_() {
     shDaily.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
   }
 
-  const newTrades = rows.filter((r, idx) => !uniqueCandidates[idx].isIncumbent);
+  const newTrades = rows.filter((r, idx) => approvedNewSet.has(idx));
   if (newTrades.length) {
     const hist = newTrades.map(r => [
       new Date(), r[0], r[2], r[3], r[4], benchInfo.regime, r[6], r[7], r[8],
@@ -3482,10 +3563,10 @@ function writeDashboard_(dailyRows, topSectors, benchInfo) {
   setupDashboardLayout_();
 
   benchInfo = benchInfo || getBenchmarkAnalysis_();
-  const accountCapital = Number(getSetting_('ACCOUNT_CAPITAL', CFG.ACCOUNT_CAPITAL || 500000));
-  const baseRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.0));
+  const swingCapital = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
+  const baseRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
   const effectiveRiskPct = round_(baseRiskPct * (benchInfo.positionScale || 1.0), 2);
-  const riskAmount = Math.round(accountCapital * (effectiveRiskPct / 100));
+  const riskAmount = Math.round(swingCapital * (effectiveRiskPct / 100));
 
   sh.getRange('B2').setValue(new Date()).setNumberFormat('yyyy-MM-dd HH:mm:ss');
   const regimeCell = sh.getRange('D2');
@@ -3499,7 +3580,7 @@ function writeDashboard_(dailyRows, topSectors, benchInfo) {
   }
 
   sh.getRange('F2').setValue('₹' + benchInfo.close + ' (200 SMA: ₹' + benchInfo.sma200 + ')');
-  sh.getRange('H2').setValue(effectiveRiskPct + '% (₹' + riskAmount.toLocaleString('en-IN') + ')');
+  sh.getRange('H2').setValue('₹' + swingCapital.toLocaleString('en-IN') + ' (' + effectiveRiskPct + '% = ₹' + riskAmount.toLocaleString('en-IN') + ')');
 
   if (!dailyRows || !dailyRows.length) {
     sh.getRange('A5:X5').merge()
@@ -4458,14 +4539,15 @@ function seedSettings_() {
   const sh = sheet_('SETTINGS');
   if (sh.getLastRow() > 1) return;
   const rows = [
-    ['ACCOUNT_CAPITAL', 500000, 'Swing & Long-Term trading account capital in INR'],
-    ['RISK_PER_TRADE_PCT', 1.0, 'Risk per trade as % of total capital (default 1.0% for swing)'],
+    ['ACCOUNT_CAPITAL', 500000, 'Long-Term & Portfolio account capital in INR'],
+    ['SWING_CAPITAL', 50000, 'Dedicated Total Swing Trading Budget in INR (₹50,000 1x Cash)'],
+    ['RISK_PER_TRADE_PCT', 1.5, 'Risk per swing trade as % of Swing Capital (default 1.5% = ₹750 on ₹50K)'],
     ['INTRADAY_CAPITAL', 20000, 'Dedicated Total Intraday Budget in INR (₹20,000)'],
     ['INTRADAY_RISK_PCT', 2.0, 'Risk per intraday trade % of Intraday Budget (default 2.0% = ₹400)'],
     ['INTRADAY_DAILY_MAX_LOSS', 800, 'Hard daily intraday stop-loss limit in INR (4% of ₹20K = ₹800/day)'],
     ['INTRADAY_MARGIN_LEVERAGE', 5, 'Broker MIS intraday leverage (default 5x)'],
-    ['MAX_ALLOCATION_PCT', 20.0, 'Maximum capital allocated to any single trade (default 20%)'],
-    ['MAX_CONCURRENT_POSITIONS', 6, 'Recommended maximum active swing positions'],
+    ['MAX_ALLOCATION_PCT', 25.0, 'Maximum Swing capital % per trade (25% = ₹12,500 max on ₹50K)'],
+    ['MAX_CONCURRENT_POSITIONS', 4, 'Maximum concurrent live Swing positions inside ₹50K pool'],
     ['TIME_STOP_DAYS', 15, 'Max holding trading days before momentum time stop exit'],
     ['PORTFOLIO_RISK_CAP_PCT', 6.0, 'Maximum total open portfolio risk % across all positions'],
     ['TOP_SECTORS', 4, 'Number of leading themes/sub-sectors selected in weekly scan'],
@@ -6432,8 +6514,12 @@ function runRealSwingBacktest() {
 
   const newRows = [];
   let seqId = sh.getLastRow();
-  const riskBudget = 5000;
-  const maxSwingPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 3000));
+  const swingCapital = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
+  const swingRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
+  const swingMaxAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 25.0));
+  const riskBudget = Math.round(swingCapital * (swingRiskPct / 100)); // ₹750 max risk on ₹50K
+  const maxStockCap = Math.round(swingCapital * (swingMaxAllocPct / 100)); // ₹12,500 max cash per stock
+  const maxSwingPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 2500));
 
   const batchSize = 15;
   for (let b = 0; b < testPool.length; b += batchSize) {
@@ -6472,7 +6558,7 @@ function runRealSwingBacktest() {
           if (di <= lastExitIdx + 2) continue; // Cooldown between trades on same symbol
           const bar = bars[di];
           const closeNow = bar.c;
-          if (closeNow < 40 || closeNow > maxSwingPrice) continue;
+          if (closeNow < 60 || closeNow > maxSwingPrice) continue;
 
           const subC = bars.slice(0, di + 1).map(bb => bb.c);
           const subH = bars.slice(0, di + 1).map(bb => bb.h);
@@ -6496,7 +6582,7 @@ function runRealSwingBacktest() {
           const ret5 = pct_(closeNow, subC[di - 5]);
           const ret21 = pct_(closeNow, subC[di - 21]);
           const high52w = max_(subH.slice(Math.max(0, di - 250), di));
-          if (rsi14 > 75 || ret5 > 20 || closeNow > ema21 * 1.10 || closeNow > high52w * 1.06) continue;
+          if (rsi14 > 71 || ret5 > 20 || closeNow > ema21 * 1.10 || closeNow > high52w * 1.06) continue;
 
           const cRange = bar.h - bar.l;
           const closingRangePct = cRange > 0 ? (closeNow - bar.l) / cRange : 1.0;
@@ -6533,13 +6619,14 @@ function runRealSwingBacktest() {
           const nIdx = niftyDates.indexOf(bar.dateStr);
           if (nIdx >= 21) b21 = pct_(niftyCloses[nIdx], niftyCloses[nIdx - 21]);
           const rs21 = ret21 - b21;
-          if (rs21 < -2.0) continue;
+          if (rs21 < 0) continue;
 
           const sc = stockScore_({ close: closeNow, ema21, ema44, rsi: rsi14, volumeRatio: volRatio, avgTurnover, relStrength21: rs21, ret21, ret5, setupBonus: bonus });
-          if (sc < 72) continue;
+          if (sc < 74) continue;
           if (existingKeys.has(bar.dateStr + '_' + x.symbol)) continue;
 
-          const qty = Math.max(1, Math.floor(riskBudget / riskPerShare));
+          const qty = Math.min(Math.floor(riskBudget / riskPerShare), Math.floor(maxStockCap / closeNow));
+          if (qty < 2 || Math.round(qty * riskPerShare) < 200) continue;
           let curSl = slCapped, beActive = false, outcomeType = 'TIME EXIT (15D)', exitPrice = bars[di + 15].c, outcomeDate = bars[di + 15].dateStr, holdDays = 15, realizedR = 0, realizedPnl = 0, result = 'BREAKEVEN';
 
           for (let f = 1; f <= 15 && (di + f) < bars.length; f++) {
@@ -6950,6 +7037,22 @@ function ensureAlertSettingsExist_() {
   }
   if (existingKeys.indexOf('INTRADAY_MARGIN_LEVERAGE') === -1) {
     newRows.push(['INTRADAY_MARGIN_LEVERAGE', 5, 'Broker MIS intraday leverage (default 5x)']);
+  }
+  // Migrate legacy ₹5L Swing sizing cleanly to dedicated ₹50K Swing Budget (1.5% risk = ₹750, max 25% = ₹12.5K/trade, max 4 slots)
+  if (existingKeys.indexOf('SWING_CAPITAL') === -1) {
+    newRows.push(['SWING_CAPITAL', 50000, 'Dedicated Total Swing Trading Budget in INR (₹50,000 1x Cash)']);
+    if (existingKeys.indexOf('RISK_PER_TRADE_PCT') !== -1 && Number(getSetting_('RISK_PER_TRADE_PCT', 1.0)) === 1.0) {
+      setSetting_('RISK_PER_TRADE_PCT', 1.5);
+    }
+    if (existingKeys.indexOf('MAX_ALLOCATION_PCT') !== -1 && Number(getSetting_('MAX_ALLOCATION_PCT', 20.0)) === 20.0) {
+      setSetting_('MAX_ALLOCATION_PCT', 25.0);
+    }
+    if (existingKeys.indexOf('MAX_CONCURRENT_POSITIONS') !== -1 && Number(getSetting_('MAX_CONCURRENT_POSITIONS', 6)) === 6) {
+      setSetting_('MAX_CONCURRENT_POSITIONS', 4);
+    }
+    if (existingKeys.indexOf('MAX_SWING_PRICE') !== -1 && Number(getSetting_('MAX_SWING_PRICE', 3000)) === 3000) {
+      setSetting_('MAX_SWING_PRICE', 2500);
+    }
   }
   
   const savedToken = getTelegramToken_();
@@ -7959,6 +8062,7 @@ function dispatchSwingTradeActiveAlert_(trade) {
   const alertKey = 'SWING_ACT_' + todayStr + '_' + trade.symbol;
   if (sp.getProperty(alertKey)) return;
 
+  const swPool = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
   const msg = 
     '📈 <b>SWING TRADE ACTIVE</b> 📈\n' +
     '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
@@ -7969,8 +8073,8 @@ function dispatchSwingTradeActiveAlert_(trade) {
     '💵 <b>Entry (CMP):</b> ₹' + round_(trade.entry, 2) + ' (Max Buy: ₹' + round_(trade.maxBuyPrice, 2) + ')\n' +
     '🛑 <b>Stop Loss:</b> ₹' + round_(trade.sl, 2) + ' (Risk: ₹' + round_(trade.entry - trade.sl, 2) + ')\n' +
     '🎯 <b>Target:</b> ₹' + round_(trade.target, 2) + ' (R:R: <b>' + trade.rr + '</b>)\n' +
-    '📦 <b>Planned Qty:</b> ' + trade.tradeQty + ' shares (Capital: ₹' + Number(trade.investedCap).toLocaleString('en-IN') + ')\n' +
-    '🛡️ <b>Max Trade Risk:</b> ₹' + Number(trade.tradeRiskAmt).toLocaleString('en-IN') + '\n' +
+    '📦 <b>Planned Qty:</b> ' + trade.tradeQty + ' shares (Cash: ₹' + Number(trade.investedCap).toLocaleString('en-IN') + ' / ₹' + swPool.toLocaleString('en-IN') + ' Pool)\n' +
+    '🛡️ <b>Max Trade Risk:</b> ₹' + Number(trade.tradeRiskAmt).toLocaleString('en-IN') + ' (1.5%)\n' +
     '⏳ <b>Target Horizon:</b> 10 to 15 Trading Days (Strict 15-Day Work Plan)\n' +
     '💡 <b>Technical Thesis:</b> ' + trade.thesis + '\n' +
     '⏰ <b>Date:</b> ' + Utilities.formatDate(new Date(), CFG.TZ, 'dd-MMM-yyyy HH:mm') + ' IST\n' +
