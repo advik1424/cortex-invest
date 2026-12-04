@@ -409,6 +409,115 @@ function setupSwingAI() {
    MODULE 1: INSTITUTIONAL INTRADAY TRADING ENGINE (ORB + CPR + VWAP DYNAMICS)
    ========================================================================== */
 
+function getIntradayLiveStats_() {
+  const intraCapital = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
+  const leverage = Number(getSetting_('INTRADAY_MARGIN_LEVERAGE', CFG.INTRADAY_MARGIN_LEVERAGE || 5));
+  const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const stats = {
+    capital: intraCapital,
+    todayTrades: 0,
+    todayWins: 0,
+    todayLosses: 0,
+    todayOpenCount: 0,
+    todayOpenMargin: 0,
+    todayClosedProfit: 0,
+    todayClosedLoss: 0,
+    todayLiveMtm: 0,
+    todayNetPnl: 0,
+    allClosedCount: 0,
+    allWins: 0,
+    allLosses: 0,
+    allGrossProfit: 0,
+    allGrossLoss: 0,
+    allNetPnl: 0
+  };
+  try {
+    const sh = sheet_('INTRADAY_BACKTEST');
+    if (sh && sh.getLastRow() > 1) {
+      const range = sh.getRange(2, 1, sh.getLastRow() - 1, HEADERS.INTRADAY_BACKTEST.length);
+      const rows = range.getValues();
+      const disp = range.getDisplayValues();
+      rows.forEach((r, idx) => {
+        const dStr = parseSheetDateYMD_(r[1], (disp[idx] || [])[1]);
+        const st = String(r[15] || '').trim().toUpperCase();
+        if (st === 'VOID') return;
+        const pnl = parseFloat(String(r[20] === undefined ? '0' : r[20]).replace(/[^0-9.-]/g, '')) || 0;
+        const res = String(r[21] || '').trim().toUpperCase();
+        const isClosed = st.indexOf('CLOSED') >= 0;
+
+        if (isClosed) {
+          stats.allClosedCount++;
+          stats.allNetPnl += pnl;
+          if (pnl > 0) stats.allGrossProfit += pnl;
+          else if (pnl < 0) stats.allGrossLoss += pnl;
+          if (res === 'WIN' || pnl > 0) stats.allWins++;
+          else if (res === 'LOSS' || pnl < 0) stats.allLosses++;
+        }
+
+        if (dStr === todayStr) {
+          stats.todayTrades++;
+          if (isClosed) {
+            if (pnl > 0) stats.todayClosedProfit += pnl;
+            else if (pnl < 0) stats.todayClosedLoss += pnl;
+            if (res === 'WIN' || pnl > 0) stats.todayWins++;
+            else if (res === 'LOSS' || pnl < 0) stats.todayLosses++;
+          } else {
+            stats.todayOpenCount++;
+            stats.todayOpenMargin += Math.round(((Number(r[9]) || 0) * (Number(r[13]) || 0)) / leverage);
+            stats.todayLiveMtm += pnl;
+          }
+        }
+      });
+    }
+  } catch(e) {}
+  stats.todayOpenMargin = Math.min(stats.capital, Math.round(stats.todayOpenMargin));
+  stats.todayFreeMargin = Math.max(0, stats.capital - stats.todayOpenMargin);
+  stats.todayNetPnl = Math.round(stats.todayClosedProfit + stats.todayClosedLoss + stats.todayLiveMtm);
+  stats.allNetPnl = Math.round(stats.allNetPnl);
+  stats.allGrossProfit = Math.round(stats.allGrossProfit);
+  stats.allGrossLoss = Math.round(stats.allGrossLoss);
+  return stats;
+}
+
+function fmtSignedInr_(val) {
+  const n = Math.round(Number(val) || 0);
+  if (n > 0) return '+₹' + n.toLocaleString('en-IN');
+  if (n < 0) return '-₹' + Math.abs(n).toLocaleString('en-IN');
+  return '₹0';
+}
+
+function renderIntradayKpiRow_(sh, niftyStatus, watchlistMeta) {
+  const st = getIntradayLiveStats_();
+  const todayFound = getTodayIntradayFound_();
+  const displayTrades = Math.max(st.todayTrades, todayFound.length);
+
+  sh.getRange('A3').setValue('Today Trades:').setFontWeight('bold').setBackground('#E8F5E9');
+  sh.getRange('B3').setValue(displayTrades + '/3 (Used: ₹' + st.todayOpenMargin.toLocaleString('en-IN') + ' / Free: ₹' + st.todayFreeMargin.toLocaleString('en-IN') + ')')
+    .setFontWeight('bold').setFontColor('#0D47A1').setBackground('#E8F5E9');
+
+  sh.getRange('C3').setValue('Today Net P&L:').setFontWeight('bold')
+    .setBackground(st.todayNetPnl > 0 ? '#D4EDDA' : (st.todayNetPnl < 0 ? '#FADBD8' : '#E8F5E9'));
+  sh.getRange('D3').setValue(fmtSignedInr_(st.todayNetPnl) + ' (' + st.todayWins + 'W / ' + st.todayLosses + 'L)')
+    .setFontWeight('bold')
+    .setBackground(st.todayNetPnl > 0 ? '#D4EDDA' : (st.todayNetPnl < 0 ? '#FADBD8' : '#E8F5E9'))
+    .setFontColor(st.todayNetPnl > 0 ? '#155724' : (st.todayNetPnl < 0 ? '#78281F' : '#1B5E20'));
+
+  const wlNote = (watchlistMeta && watchlistMeta.count !== undefined) ? (' | 🎯 Watchlist: ' + watchlistMeta.count + ' Dynamic') : '';
+  const niftyNote = (niftyStatus && niftyStatus.label) ? (' | Nifty: ' + niftyStatus.label) : '';
+  const allWr = st.allClosedCount > 0 ? round_((st.allWins / st.allClosedCount) * 100, 1) : 0;
+  const kpiSummary =
+    '💰 TODAY: Profit ' + fmtSignedInr_(st.todayClosedProfit) + ' | Loss ' + fmtSignedInr_(st.todayClosedLoss) +
+    (st.todayOpenCount > 0 ? (' | Live Open MTM ' + fmtSignedInr_(st.todayLiveMtm)) : '') +
+    '  ||  🏆 OVERALL INTRADAY: Net ' + fmtSignedInr_(st.allNetPnl) +
+    ' (Profit ' + fmtSignedInr_(st.allGrossProfit) + ' | Loss ' + fmtSignedInr_(st.allGrossLoss) +
+    ' | ' + st.allWins + 'W/' + st.allLosses + 'L = ' + allWr + '% WR)' + niftyNote + wlNote;
+  sh.getRange('E3:W3').merge().setValue(kpiSummary)
+    .setFontColor(st.todayNetPnl < 0 ? '#78281F' : '#1B5E20')
+    .setFontWeight('bold')
+    .setBackground(st.todayNetPnl > 0 ? '#E8F5E9' : (st.todayNetPnl < 0 ? '#FFEBEE' : '#E8F5E9'));
+  return st;
+}
+
 function setupIntradayDashboardLayout_() {
   const sh = sheet_('INTRADAY_DASHBOARD');
   sh.clear();
@@ -442,13 +551,8 @@ function setupIntradayDashboardLayout_() {
     .setFontColor('#37474F').setFontStyle('italic');
 
   const todayFound = getTodayIntradayFound_();
-  const todaySentCount = todayFound.filter(t => String(t.telegramStatus || '').indexOf('SENT') >= 0).length;
-  sh.getRange('A3').setValue('Today Found:').setFontWeight('bold').setBackground('#E8F5E9');
-  sh.getRange('B3').setValue(todayFound.length + ' Trade(s)').setFontWeight('bold').setFontColor('#0D47A1').setBackground('#E8F5E9');
-  sh.getRange('C3').setValue('Telegram Sent:').setFontWeight('bold').setBackground('#E8F5E9');
-  sh.getRange('D3').setValue(todaySentCount + ' Alert(s)').setFontWeight('bold').setFontColor('#1B5E20').setBackground('#E8F5E9');
-  sh.getRange('E3:W3').merge().setValue('📌 Rows 5–19 show Latest 15-Min Scan | Scroll to Row 21 ("TODAY TRADE FOUND") for all confirmed intraday trades discovered today.')
-    .setFontColor('#1B5E20').setFontWeight('bold').setBackground('#E8F5E9');
+  sh.getRange('E3:W3').merge();
+  renderIntradayKpiRow_(sh);
   sh.setRowHeight(3, 24);
 
   sh.getRange(4, 1, 1, HEADERS.INTRADAY_DASHBOARD.length).setValues([HEADERS.INTRADAY_DASHBOARD]);
@@ -1418,11 +1522,13 @@ function renderTodayTradeFoundSection_(sh, todayFoundList) {
     sh.getRange(startBannerRow, 1, lastRow - startBannerRow + 1, 23).clear();
   }
 
+  const st = getIntradayLiveStats_();
+  const bannerPnlStr = ' | Today Net P&L: ' + fmtSignedInr_(st.todayNetPnl) + ' (Profit: ' + fmtSignedInr_(st.todayClosedProfit) + ' | Loss: ' + fmtSignedInr_(st.todayClosedLoss) + ' | ' + st.todayWins + 'W/' + st.todayLosses + 'L)';
   sh.getRange(startBannerRow, 1, 1, 23).merge()
-    .setValue('📌 TODAY TRADE FOUND (' + todayStr + ') — ALL INTRADAY TRADES DISCOVERED TODAY (' + list.length + ' TRADE' + (list.length === 1 ? '' : 'S') + ')')
+    .setValue('📌 TODAY TRADE FOUND (' + todayStr + ') — ' + list.length + ' TRADE' + (list.length === 1 ? '' : 'S') + bannerPnlStr)
     .setFontSize(12)
     .setFontWeight('bold')
-    .setBackground('#0D47A1')
+    .setBackground(st.todayNetPnl > 0 ? '#1B5E20' : (st.todayNetPnl < 0 ? '#922B21' : '#0D47A1'))
     .setFontColor('#FFFFFF')
     .setVerticalAlignment('middle');
   sh.setRowHeight(startBannerRow, 30);
@@ -1538,13 +1644,7 @@ function writeIntradayDashboard_(results, todayFoundList, niftyStatus, watchlist
   const sh = sheet_('INTRADAY_DASHBOARD');
 
   const todayList = todayFoundList || getTodayIntradayFound_();
-  const todaySentCount = todayList.filter(t => String(t.telegramStatus || '').indexOf('SENT') >= 0).length;
-  sh.getRange('B3').setValue(todayList.length + ' Trade(s)');
-  sh.getRange('D3').setValue(todaySentCount + ' Alert(s)');
-  const wlCount = (watchlistMeta && watchlistMeta.count !== undefined) ? watchlistMeta.count : 'Dynamic';
-  const wlTime = (watchlistMeta && watchlistMeta.filteredAt) ? watchlistMeta.filteredAt : 'Night Filter';
-  const niftyText = (niftyStatus && niftyStatus.label) ? ('Nifty: ' + niftyStatus.label + ' | ') : '';
-  sh.getRange('E3:W3').setValue(niftyText + '🎯 Watchlist: ' + wlCount + ' Dynamic Stocks (Filtered ' + wlTime + ' — No Fixed Count) | Scroll to Row 21 ("TODAY TRADE FOUND") for today\'s cumulative trades.');
+  renderIntradayKpiRow_(sh, niftyStatus, watchlistMeta);
 
   if (!results || !results.length) {
     sh.getRange('A5:W5').merge()
@@ -2732,6 +2832,141 @@ function evaluateLtPortfolio() {
    MODULE 5: HIGH-WIN-RATE SWING TRADING ENGINE
    ========================================================================== */
 
+function getSwingLiveStats_() {
+  const swCap = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
+  const maxPos = Number(getSetting_('MAX_CONCURRENT_POSITIONS', CFG.MAX_CONCURRENT_POSITIONS || 4));
+  const maxRiskCapPct = Number(getSetting_('PORTFOLIO_RISK_CAP_PCT', CFG.PORTFOLIO_RISK_CAP_PCT || 6.0));
+  const maxOpenRisk = Math.round(swCap * (maxRiskCapPct / 100));
+  const stats = {
+    capital: swCap,
+    maxPositions: maxPos,
+    maxOpenRisk: maxOpenRisk,
+    openSlots: 0,
+    openInvested: 0,
+    openRisk: 0,
+    openMtmPnl: 0,
+    openNames: [],
+    liveClosedCount: 0,
+    liveWins: 0,
+    liveLosses: 0,
+    liveGrossProfit: 0,
+    liveGrossLoss: 0,
+    liveNetPnl: 0,
+    btClosedCount: 0,
+    btWins: 0,
+    btLosses: 0,
+    btGrossProfit: 0,
+    btGrossLoss: 0,
+    btNetPnl: 0
+  };
+
+  try {
+    const histSh = sheet_('TRADE_HISTORY');
+    if (histSh && histSh.getLastRow() > 1) {
+      const hRows = histSh.getRange(2, 1, histSh.getLastRow() - 1, HEADERS.TRADE_HISTORY.length).getValues();
+      hRows.forEach(hr => {
+        const st = String(hr[15] || '').trim().toUpperCase();
+        if (st === 'VOID') return;
+        const sym = String(hr[2] || '').trim().toUpperCase();
+        const entry = Number(hr[9]) || 0;
+        const qty = Number(hr[13]) || 0;
+        const riskAmt = Number(hr[14]) || 0;
+        const exitP = Number(hr[17]) || 0;
+        const relR = parseFloat(String(hr[18] === undefined ? '0' : hr[18]).replace(/[^0-9.-]/g, '')) || 0;
+        const pnl = (exitP > 0 && entry > 0 && qty > 0) ? Math.round((exitP - entry) * qty) : Math.round(relR * riskAmt);
+
+        if (st.indexOf('OPEN') >= 0 || st === 'PENDING' || st === '') {
+          stats.openSlots++;
+          stats.openInvested += Math.round(entry * qty);
+          stats.openRisk += Math.round(riskAmt);
+          stats.openMtmPnl += pnl;
+          if (sym) stats.openNames.push(sym + ' (' + fmtSignedInr_(pnl) + ')');
+        } else if (st.indexOf('CLOSED') >= 0) {
+          stats.liveClosedCount++;
+          stats.liveNetPnl += pnl;
+          if (pnl > 0) { stats.liveGrossProfit += pnl; stats.liveWins++; }
+          else if (pnl < 0) { stats.liveGrossLoss += pnl; stats.liveLosses++; }
+        }
+      });
+    }
+  } catch(e) {}
+
+  try {
+    const swSh = sheet_('SWING_BACKTEST');
+    if (swSh && swSh.getLastRow() > 1) {
+      const sRows = swSh.getRange(2, 1, swSh.getLastRow() - 1, HEADERS.SWING_BACKTEST.length).getValues();
+      sRows.forEach(sr => {
+        const st = String(sr[15] || '').trim().toUpperCase();
+        if (st.indexOf('CLOSED') < 0) return;
+        const pnl = parseFloat(String(sr[21] === undefined ? '0' : sr[21]).replace(/[^0-9.-]/g, '')) || 0;
+        const res = String(sr[22] || '').trim().toUpperCase();
+        stats.btClosedCount++;
+        stats.btNetPnl += pnl;
+        if (pnl > 0) stats.btGrossProfit += pnl;
+        else if (pnl < 0) stats.btGrossLoss += pnl;
+        if (res === 'WIN' || pnl > 0) stats.btWins++;
+        else if (res === 'LOSS' || pnl < 0) stats.btLosses++;
+      });
+    }
+  } catch(e) {}
+
+  stats.openInvested = Math.round(stats.openInvested);
+  stats.freeCash = Math.max(0, stats.capital - stats.openInvested);
+  stats.investedPct = stats.capital > 0 ? round_((stats.openInvested / stats.capital) * 100, 1) : 0;
+  return stats;
+}
+
+function renderSwingKpiRow_(sh) {
+  if (!sh) return null;
+  const st = getSwingLiveStats_();
+  try {
+    sh.getRange('A3:X3').breakApart();
+  } catch(e) {}
+
+  sh.getRange('A3:B3').merge()
+    .setValue('💰 BUDGET STATUS:')
+    .setFontWeight('bold')
+    .setBackground('#E8EAF6')
+    .setFontColor('#1A237E')
+    .setVerticalAlignment('middle');
+
+  sh.getRange('C3:E3').merge()
+    .setValue('Invested: ₹' + st.openInvested.toLocaleString('en-IN') + ' / ₹' + st.capital.toLocaleString('en-IN') + ' (' + st.investedPct + '%) | Free Cash: ₹' + st.freeCash.toLocaleString('en-IN') + ' | ' + st.openSlots + '/' + st.maxPositions + ' Slots')
+    .setFontWeight('bold')
+    .setBackground('#E8F5E9')
+    .setFontColor(st.freeCash > 0 ? '#1B5E20' : '#E65100')
+    .setVerticalAlignment('middle');
+
+  const mtmBg = st.openMtmPnl > 0 ? '#D4EDDA' : (st.openMtmPnl < 0 ? '#FADBD8' : '#E3F2FD');
+  const mtmFg = st.openMtmPnl > 0 ? '#155724' : (st.openMtmPnl < 0 ? '#78281F' : '#0D47A1');
+  sh.getRange('F3:J3').merge()
+    .setValue((st.openSlots > 0 ? ('📊 Live Status: ' + st.openSlots + ' Open (MTM ' + fmtSignedInr_(st.openMtmPnl) + ') | Open Risk: ₹' + st.openRisk.toLocaleString('en-IN') + '/₹' + st.maxOpenRisk.toLocaleString('en-IN')) : '📊 Live Status: 0 Open Positions (100% Cash Ready ₹' + st.capital.toLocaleString('en-IN') + ')'))
+    .setFontWeight('bold')
+    .setBackground(mtmBg)
+    .setFontColor(mtmFg)
+    .setVerticalAlignment('middle');
+
+  const useLive = st.liveClosedCount > 0;
+  const cCount = useLive ? st.liveClosedCount : st.btClosedCount;
+  const cWins = useLive ? st.liveWins : st.btWins;
+  const cLosses = useLive ? st.liveLosses : st.btLosses;
+  const cProf = useLive ? st.liveGrossProfit : st.btGrossProfit;
+  const cLoss = useLive ? st.liveGrossLoss : st.btGrossLoss;
+  const cNet = useLive ? st.liveNetPnl : st.btNetPnl;
+  const wr = cCount > 0 ? round_((cWins / cCount) * 100, 1) : 0;
+  const labelPrefix = useLive ? '🏆 SWING REALIZED P&L: ' : '🧪 SWING BACKTEST P&L: ';
+  const activeHoldingsTxt = st.openNames.length ? ('  ||  Active: ' + st.openNames.slice(0, 4).join(', ')) : '';
+
+  sh.getRange('K3:X3').merge()
+    .setValue(labelPrefix + 'Net ' + fmtSignedInr_(cNet) + ' (Profit: ' + fmtSignedInr_(cProf) + ' | Loss: ' + fmtSignedInr_(cLoss) + ' | ' + cWins + 'W/' + cLosses + 'L = ' + wr + '% WR)' + activeHoldingsTxt)
+    .setFontWeight('bold')
+    .setBackground(cNet > 0 ? '#D4EDDA' : (cNet < 0 ? '#FADBD8' : '#F5F5F5'))
+    .setFontColor(cNet > 0 ? '#155724' : (cNet < 0 ? '#78281F' : '#37474F'))
+    .setVerticalAlignment('middle');
+  sh.setRowHeight(3, 25);
+  return st;
+}
+
 function setupDashboardLayout_() {
   const sh = sheet_('DASHBOARD');
   sh.clear();
@@ -2761,6 +2996,8 @@ function setupDashboardLayout_() {
   sh.getRange('I2').setValue('Money Rules:').setFontWeight('bold');
   sh.getRange('J2:X2').merge().setValue('₹' + swCap.toLocaleString('en-IN') + ' Pool | Max ₹' + swMaxPerTrade.toLocaleString('en-IN') + '/Stock (' + swMaxAllocPct + '%) | Max ' + swMaxPos + ' Open Positions (1/Sector, Risk <= 6%) | Price ₹60–₹' + swMaxPrice.toLocaleString('en-IN') + ' | Score >= 72 & RS >= 0 | BE @ +1R')
     .setFontColor('#5F6368').setFontStyle('italic');
+
+  renderSwingKpiRow_(sh);
 
   sh.getRange(4, 1, 1, HEADERS.DASHBOARD.length).setValues([HEADERS.DASHBOARD]);
   sh.getRange(4, 1, 1, HEADERS.DASHBOARD.length)
@@ -3663,6 +3900,7 @@ function updateTradeOutcomes() {
 
   if (!openIndices.length) {
     styleBacktestSheetRows_(sh, rows, 'HISTORY');
+    try { renderSwingKpiRow_(sheet_('DASHBOARD')); } catch(e) {}
     notifyUser_('All historical trades are closed.', 'Outcome Tracker');
     return;
   }
@@ -3814,6 +4052,7 @@ function updateTradeOutcomes() {
     notifyUser_('Updated ' + updatedCount + ' open trade(s). Targets: ' + closedTargets + ' | SL: ' + closedStopLoss + ' | Time Exits: ' + closedTimeExits, 'Outcomes Updated');
   }
   styleBacktestSheetRows_(sh, rows, 'HISTORY');
+  try { renderSwingKpiRow_(sheet_('DASHBOARD')); } catch(e) {}
 }
 
 /* ==========================================================================
@@ -5264,6 +5503,7 @@ function auditIntradayBacktest() {
   if (!openIndices.length) {
     styleBacktestSheetRows_(sh, rows, 'INTRADAY');
     try { syncTodayFoundFromBacktestRows_(rows, dispRows, todayStr); } catch(e) {}
+    try { renderIntradayKpiRow_(sheet_('INTRADAY_DASHBOARD')); } catch(e) {}
     notifyUser_('All logged intraday trades have already been audited.', 'Intraday Audit');
     refreshPerformanceDashboard();
     return;
@@ -5646,6 +5886,7 @@ function auditIntradayBacktest() {
   }
 
   try { syncTodayFoundFromBacktestRows_(rows, dispRows, todayStr); } catch(e) {}
+  try { renderIntradayKpiRow_(sheet_('INTRADAY_DASHBOARD')); } catch(e) {}
   styleBacktestSheetRows_(sh, rows, 'INTRADAY');
   refreshPerformanceDashboard();
 }
@@ -6002,6 +6243,7 @@ function auditSwingBacktest() {
   }
 
   styleBacktestSheetRows_(sh, rows, 'SWING');
+  try { renderSwingKpiRow_(sheet_('DASHBOARD')); } catch(e) {}
   refreshPerformanceDashboard();
 }
 
@@ -6011,6 +6253,8 @@ function auditSwingBacktest() {
 function refreshPerformanceDashboard() {
   setupPerformanceDashboardLayout_();
   styleAllClosedTradeRows_(false);
+  try { renderIntradayKpiRow_(sheet_('INTRADAY_DASHBOARD')); } catch(e) {}
+  try { renderSwingKpiRow_(sheet_('DASHBOARD')); } catch(e) {}
   const sh = sheet_('PERFORMANCE_DASHBOARD');
 
   const intraSh = sheet_('INTRADAY_BACKTEST');
