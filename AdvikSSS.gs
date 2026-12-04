@@ -57,14 +57,14 @@ const CFG = {
   MIN_AVG_TURNOVER_LT: 50000000,      // ₹5 Crore minimum for long-term institutional qualification
   MIN_AVG_TURNOVER_INTRADAY: 50000000,// ₹5 Crore minimum for liquid intraday trading
   MAX_INTRADAY_STOCKS: 15,            // Top 15 highest-probability intraday setups
-  INTRADAY_MAX_PRICE: 4000,
-  INTRADAY_MIN_PRICE: 50,
+  INTRADAY_MAX_PRICE: 2500,           // Sweet-spot ₹80–₹2,500 liquid stocks for ₹20K budget
+  INTRADAY_MIN_PRICE: 80,
   MIN_RR: 2.0,
   MIN_INTRADAY_RR: 1.4,
   TELEGRAM_BOT_TOKEN: '9215795705:AAEEdQeTwf3mx_qinbP_osnnTUheROotDJA',
   TELEGRAM_CHAT_ID: '142412',
   TELEGRAM_ALERTS_ENABLED: true,
-  INTRADAY_MIN_ALERT_SCORE: 80,
+  INTRADAY_MIN_ALERT_SCORE: 85,
   WHATSAPP_PHONE: '',
   WHATSAPP_APIKEY: '',
   ATR_STOP_MULTIPLE: 1.5,
@@ -72,9 +72,12 @@ const CFG = {
   BENCHMARK: '^NSEI',
   MAX_EXEC_TIME_MS: 4 * 60 * 1000,    // 4-minute execution budget
   MAX_LOG_ROWS: 500,
-  ACCOUNT_CAPITAL: 500000,            // ₹5,00,000 default account capital
-  RISK_PER_TRADE_PCT: 1.0,           // 1% risk per trade (₹5,000)
-  INTRADAY_RISK_PCT: 0.5,            // 0.5% risk per intraday trade (₹2,500)
+  ACCOUNT_CAPITAL: 500000,            // ₹5,00,000 default Swing / Long-Term capital
+  RISK_PER_TRADE_PCT: 1.0,            // 1% risk per swing trade (₹5,000)
+  INTRADAY_CAPITAL: 20000,            // ₹20,000 dedicated Total Intraday Budget
+  INTRADAY_RISK_PCT: 2.0,             // 2.0% risk per intraday trade (₹400 max SL on ₹20K)
+  INTRADAY_DAILY_MAX_LOSS: 800,       // 4.0% hard daily max loss circuit breaker (₹800/day = 2 losses)
+  INTRADAY_MARGIN_LEVERAGE: 5,        // Standard 5x MIS broker leverage (Max ₹10,000 margin/trade = ₹50,000 exposure)
   MAX_ALLOCATION_PCT: 20.0,          // Max 20% capital in any single stock
   MAX_CONCURRENT_POSITIONS: 6,
   PORTFOLIO_RISK_CAP_PCT: 6.0,
@@ -427,10 +430,14 @@ function setupIntradayDashboardLayout_() {
     .setFontWeight('bold')
     .setFontColor(isMkt ? '#1B5E20' : '#B71C1C');
 
-  sh.getRange('E2').setValue('Risk / Trade:').setFontWeight('bold');
-  sh.getRange('F2').setValue('0.5% (Intraday)').setFontWeight('bold').setFontColor('#0D47A1');
-  sh.getRange('G2').setValue('Execution Rules:').setFontWeight('bold');
-  sh.getRange('H2:W2').merge().setValue('Strict 09:30 - 14:30 IST Execution Window (15M Post-Open Wait) | 100% Institutional Confirmation | Vol >= 1.4x | Anti-Trap Wick Filter | Zero entries after 02:30 PM.')
+  const intraCapBanner = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
+  const intraRiskBanner = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 2.0));
+  const riskAmtBanner = Math.round(intraCapBanner * (intraRiskBanner / 100));
+  const maxDailyLossBanner = Number(getSetting_('INTRADAY_DAILY_MAX_LOSS', CFG.INTRADAY_DAILY_MAX_LOSS || 800));
+  sh.getRange('E2').setValue('Intraday Pool:').setFontWeight('bold');
+  sh.getRange('F2').setValue('₹' + intraCapBanner.toLocaleString('en-IN') + ' (Risk ₹' + riskAmtBanner + '/tr)').setFontWeight('bold').setFontColor('#0D47A1');
+  sh.getRange('G2').setValue('Money Rules:').setFontWeight('bold');
+  sh.getRange('H2:W2').merge().setValue('09:30–14:30 Window | Nifty Aligned | Score >= 85 & Vol >= 1.75x | Max ₹' + Math.round(intraCapBanner * 0.5).toLocaleString('en-IN') + ' Margin/Trade (5x MIS) | Daily Stop Loss Cap: ₹' + maxDailyLossBanner + ' (Max 2 Losses / 3 Trades Day).')
     .setFontColor('#37474F').setFontStyle('italic');
 
   const todayFound = getTodayIntradayFound_();
@@ -484,6 +491,7 @@ function setupIntradayDashboardLayout_() {
  */
 function startIntradayScan(isManual = false) {
   try {
+    try { ensureAlertSettingsExist_(); } catch(e) {}
     // 🛡️ STRICT BOOLEAN CHECK: Google Apps Script time-driven triggers pass an event object `{}` as 1st arg!
     // Only explicit `true` counts as manual so automated triggers can NEVER bypass market hours!
     const manualRun = (isManual === true);
@@ -906,18 +914,18 @@ function startIntradayScan(isManual = false) {
               } else if (!niftyStatus.isBullish && !isExtremeAlpha) {
                 signal = '⚪ AVOID (NO NIFTY TAILWIND)';
                 advisory = 'ZERO-NOISE BLOCKED: Nifty not in confirmed Bullish Tailwind (' + niftyStatus.label + '); choppy-market long whipsaw blocked.';
-              } else if (recentVolRatio < 1.60) {
+              } else if (recentVolRatio < 1.75) {
                 signal = '⚪ AVOID (LOW VOLUME)';
-                advisory = 'ZERO-NOISE REJECTED: Breakout volume (' + recentVolRatio + 'x) below strict 1.60x institutional threshold.';
+                advisory = 'ZERO-NOISE REJECTED: Breakout volume (' + recentVolRatio + 'x) below strict 1.75x institutional threshold.';
               } else if (isMidDayChop && (score < 92 || recentVolRatio < 2.50)) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
                 advisory = 'ZERO-NOISE BLOCKED: Mid-day chop window (11:30–13:15) requires elite score >= 92 & 2.5x Vol.';
-              } else if (score >= 82) {
+              } else if (score >= 85) {
                 signal = '🟢 STRONG BUY (INST.)';
                 advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Delta ' + buyVolPct + '%]';
               } else {
                 signal = '⚪ AVOID (LOW SCORE ' + score + ')';
-                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 82 institutional threshold.';
+                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 85 institutional threshold (₹20K quality filter).';
               }
             } else { // SHORT SIGNALS
               const isExtremeDump = (dayChangePct <= -1.5) && (recentVolRatio >= 3.00) && (score >= 95);
@@ -951,29 +959,32 @@ function startIntradayScan(isManual = false) {
               } else if (!niftyStatus.isBearish && !isExtremeDump) {
                 signal = '⚪ AVOID (NO NIFTY HEADWIND)';
                 advisory = 'ZERO-NOISE BLOCKED: Nifty not in confirmed Bearish Headwind (' + niftyStatus.label + '); choppy-market short whipsaw blocked.';
-              } else if (recentVolRatio < 1.60) {
+              } else if (recentVolRatio < 1.75) {
                 signal = '⚪ AVOID (LOW VOLUME)';
-                advisory = 'ZERO-NOISE REJECTED: Breakdown volume (' + recentVolRatio + 'x) below strict 1.60x institutional threshold.';
+                advisory = 'ZERO-NOISE REJECTED: Breakdown volume (' + recentVolRatio + 'x) below strict 1.75x institutional threshold.';
               } else if (isMidDayChop && (score < 92 || recentVolRatio < 2.50)) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
                 advisory = 'ZERO-NOISE BLOCKED: Mid-day chop window (11:30–13:15) requires elite score >= 92 & 2.5x Vol.';
-              } else if (score >= 82) {
+              } else if (score >= 85) {
                 signal = '🔴 STRONG SELL (SHORT)';
                 advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Sell Delta ' + round_(100 - buyVolPct, 1) + '%]';
               } else {
                 signal = '⚪ AVOID (LOW SCORE ' + score + ')';
-                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 82 institutional threshold.';
+                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 85 institutional threshold (₹20K quality filter).';
               }
             }
 
             const minIntradayRr = Number(getSetting_('MIN_INTRADAY_RR', CFG.MIN_INTRADAY_RR || 1.4));
             if (riskPerShare > 0 && rr >= minIntradayRr) {
-              const accountCapital = Number(getSetting_('ACCOUNT_CAPITAL', CFG.ACCOUNT_CAPITAL || 500000));
-              const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 0.5));
-              const riskBudget = Math.round(accountCapital * (intradayRiskPct / 100)); // ₹2,500 max risk on ₹5L
-              const maxQtyByExposure = Math.max(1, Math.floor((accountCapital * 0.50) / cmp)); // Cap notional <= 50% of capital (<=10% MIS margin)
-              const tradeQty = Math.max(1, Math.min(Math.floor(riskBudget / riskPerShare), maxQtyByExposure));
-              const investedMargin = Math.round((tradeQty * cmp) / 5); // 5x intraday MIS leverage
+              const intradayCapital = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
+              const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 2.0));
+              const leverage = Number(getSetting_('INTRADAY_MARGIN_LEVERAGE', CFG.INTRADAY_MARGIN_LEVERAGE || 5));
+              const riskBudget = Math.round(intradayCapital * (intradayRiskPct / 100)); // ₹400 max risk on ₹20K (2%)
+              const maxMarginPerTrade = Math.round(intradayCapital * 0.50); // Max ₹10,000 cash margin/trade (allows 2 concurrent trades inside ₹20K)
+              const maxQtyByMargin = Math.max(1, Math.floor((maxMarginPerTrade * leverage) / cmp));
+              const rawQtyByRisk = Math.floor(riskBudget / riskPerShare);
+              const tradeQty = Math.max(1, Math.min(rawQtyByRisk, maxQtyByMargin));
+              const investedMargin = Math.round((tradeQty * cmp) / leverage);
               const maxRisk = Math.round(tradeQty * riskPerShare);
 
               intradayCandidates.push({
@@ -1334,7 +1345,7 @@ function updateTodayIntradayFound_(candidates, alertStatusMap) {
 
   if (candidates && candidates.length) {
     candidates.forEach(c => {
-      if (existing.length >= 4) return;
+      if (existing.length >= 3) return;
       const sig = String(c.signal || '');
       const adv = String(c.advisory || '');
       const isAvoid = sig.indexOf('AVOID') >= 0 || sig.indexOf('WATCH') >= 0 || sig.indexOf('TRAP') >= 0 ||
@@ -1344,7 +1355,7 @@ function updateTodayIntradayFound_(candidates, alertStatusMap) {
       const numVol = parseFloat(String(c.volRatio || '0').replace(/[^0-9.]/g, '')) || 0;
       const isMidChop = adv.indexOf('[MID-DAY CHOP]') >= 0;
       if (Number(c.cmp) < 80 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 1) return;
-      if (Number(c.score) < 82 || numVol < 1.60) return;
+      if (Number(c.score) < 85 || numVol < 1.75) return;
       if (isMidChop && (Number(c.score) < 92 || numVol < 2.50)) return;
 
       const side = String(c.setupType || '').indexOf('SELL') >= 0 || sig.indexOf('SELL') >= 0 ? 'SELL' : 'BUY';
@@ -4447,9 +4458,12 @@ function seedSettings_() {
   const sh = sheet_('SETTINGS');
   if (sh.getLastRow() > 1) return;
   const rows = [
-    ['ACCOUNT_CAPITAL', 500000, 'Trading account capital in INR for dynamic position sizing'],
+    ['ACCOUNT_CAPITAL', 500000, 'Swing & Long-Term trading account capital in INR'],
     ['RISK_PER_TRADE_PCT', 1.0, 'Risk per trade as % of total capital (default 1.0% for swing)'],
-    ['INTRADAY_RISK_PCT', 0.5, 'Risk per trade for intraday trades (default 0.5% = ₹2,500)'],
+    ['INTRADAY_CAPITAL', 20000, 'Dedicated Total Intraday Budget in INR (₹20,000)'],
+    ['INTRADAY_RISK_PCT', 2.0, 'Risk per intraday trade % of Intraday Budget (default 2.0% = ₹400)'],
+    ['INTRADAY_DAILY_MAX_LOSS', 800, 'Hard daily intraday stop-loss limit in INR (4% of ₹20K = ₹800/day)'],
+    ['INTRADAY_MARGIN_LEVERAGE', 5, 'Broker MIS intraday leverage (default 5x)'],
     ['MAX_ALLOCATION_PCT', 20.0, 'Maximum capital allocated to any single trade (default 20%)'],
     ['MAX_CONCURRENT_POSITIONS', 6, 'Recommended maximum active swing positions'],
     ['TIME_STOP_DAYS', 15, 'Max holding trading days before momentum time stop exit'],
@@ -4923,6 +4937,8 @@ function logIntradaySetupsToBacktest_(candidates) {
     let todayCount = 0;
     let lossesToday = 0;
     let netPnlToday = 0;
+    let openMarginUsed = 0;
+    const leverage = Number(getSetting_('INTRADAY_MARGIN_LEVERAGE', CFG.INTRADAY_MARGIN_LEVERAGE || 5));
 
     existingRows.forEach((r, idx) => {
       try {
@@ -4935,6 +4951,11 @@ function logIntradaySetupsToBacktest_(candidates) {
             todayCount++;
             if (sec) seenSectors.add(sec);
           }
+          if (st.indexOf('OPEN') >= 0 || st === 'PENDING' || st === '') {
+            const openEntry = Number(r[9]) || 0;
+            const openQty = Number(r[13]) || 0;
+            openMarginUsed += Math.round((openEntry * openQty) / leverage);
+          }
           const pnl = Number(r[20]) || 0;
           const res = String(r[21] || '').trim().toUpperCase();
           if (st.indexOf('CLOSED') >= 0) {
@@ -4945,12 +4966,14 @@ function logIntradaySetupsToBacktest_(candidates) {
       } catch(e) {}
     });
 
-    // Daily Capital Protection Circuit Breaker: Max 4 elite trades/day & stop if 2 Stop Losses already hit today
-    const accountCapital = Number(getSetting_('ACCOUNT_CAPITAL', CFG.ACCOUNT_CAPITAL || 500000));
-    const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 0.5));
-    const dailyMaxLossLimit = -Math.round(accountCapital * (intradayRiskPct / 100) * 1.8);
-    if (lossesToday >= 2 || netPnlToday <= dailyMaxLossLimit || todayCount >= 4) {
-      log_('INFO', 'logIntradaySetupsToBacktest_', 'Daily Intraday Risk Guard active (Trades: ' + todayCount + ', Losses: ' + lossesToday + ', Net P&L: ₹' + netPnlToday + '). No new trades.');
+    // Dedicated ₹20,000 Intraday Money Management & Circuit Breaker:
+    // Max 3 elite trades/day | Max 2 losses/day | Hard daily max loss ₹800 (4% of ₹20K) | Live Free Margin Check
+    const intradayCapital = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
+    const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 2.0));
+    const configuredDailyCap = Number(getSetting_('INTRADAY_DAILY_MAX_LOSS', CFG.INTRADAY_DAILY_MAX_LOSS || 800));
+    const dailyMaxLossLimit = -Math.max(200, Math.min(configuredDailyCap, Math.round(intradayCapital * (intradayRiskPct / 100) * 2)));
+    if (lossesToday >= 2 || netPnlToday <= dailyMaxLossLimit || todayCount >= 3) {
+      log_('INFO', 'logIntradaySetupsToBacktest_', '₹20K Money Management Guard active (Trades: ' + todayCount + '/3, Losses: ' + lossesToday + '/2, Net P&L: ₹' + netPnlToday + '). No new trades.');
       return approvedForSession;
     }
 
@@ -4959,7 +4982,7 @@ function logIntradaySetupsToBacktest_(candidates) {
     let logId = sh.getLastRow();
 
     candidates.forEach(c => {
-      if (todayCount >= 4 || waveAdded >= 2) return;
+      if (todayCount >= 3 || waveAdded >= 2) return;
       const sym = String(c.symbol || '').trim().toUpperCase();
       const sec = String(c.sector || '').trim().toUpperCase();
       if (!sym || seenToday.has(sym)) return;
@@ -4969,13 +4992,21 @@ function logIntradaySetupsToBacktest_(candidates) {
       if (sigStr.indexOf('AVOID') >= 0 || sigStr.indexOf('TRAP') >= 0 || sigStr.indexOf('WATCH') >= 0) return;
       const isMidChop = advStr.indexOf('[MID-DAY CHOP]') >= 0;
       const numVol = parseFloat(String(c.volRatio || '0').replace(/[^0-9.]/g, '')) || 0;
-      // Ensure ONLY elite, strictly risk-bounded setups enter INTRADAY_BACKTEST
-      if (Number(c.cmp) < 80 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 1) return;
+      // Ensure ONLY top-tier, brokerage-efficient setups enter ₹20K budget (Target 1 >= ₹300, Risk >= ₹200)
+      if (Number(c.cmp) < 80 || Number(c.cmp) > 2500 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 2) return;
+      if (Number(c.maxRisk) < 200) return;
       if (isMidChop && (Number(c.score) < 92 || numVol < 2.50)) return;
-      if (numVol < 1.60 || Number(c.score) < 82) return;
+      if (numVol < 1.75 || Number(c.score) < 85) return;
+
+      const reqMargin = Number(c.investedMargin) || Math.round((Number(c.cmp) * Number(c.tradeQty)) / leverage);
+      if (openMarginUsed + reqMargin > intradayCapital) {
+        log_('INFO', 'logIntradaySetupsToBacktest_', sym + ' skipped: Insufficient free margin inside ₹' + intradayCapital + ' Intraday Budget (Used: ₹' + openMarginUsed + ', Needed: ₹' + reqMargin + ').');
+        return;
+      }
 
       seenToday.add(sym);
       if (sec) seenSectors.add(sec);
+      openMarginUsed += reqMargin;
       todayCount++;
       waveAdded++;
       logId++;
@@ -6093,9 +6124,10 @@ function runRealIntradayBacktest() {
     }
   } catch(e) {}
 
-  const accountCapital = Number(getSetting_('ACCOUNT_CAPITAL', CFG.ACCOUNT_CAPITAL || 500000));
-  const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 0.5));
-  const riskBudget = Math.round(accountCapital * (intradayRiskPct / 100));
+  const intradayCapital = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
+  const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 2.0));
+  const leverage = Number(getSetting_('INTRADAY_MARGIN_LEVERAGE', CFG.INTRADAY_MARGIN_LEVERAGE || 5));
+  const riskBudget = Math.round(intradayCapital * (intradayRiskPct / 100)); // ₹400 max risk on ₹20K (2%)
   const newBacktestRows = [];
   let seqId = sh.getLastRow();
 
@@ -6189,7 +6221,7 @@ function runRealIntradayBacktest() {
             const vwapSlope = ((vwap - pastVwap) / (pastVwap || 1)) * 100;
             const avgVol = mean_(bars.slice(0, k).map(b2 => b2.v)) || 1;
             const volRatio = bar.v / avgVol;
-            if (volRatio < 1.60) continue;
+            if (volRatio < 1.75) continue;
 
             const cRange = bar.h - bar.l;
             if (cRange <= 0) continue;
@@ -6241,10 +6273,11 @@ function runRealIntradayBacktest() {
 
             if (volRatio >= 2.0) score += 10; else score += 6;
             score = Math.min(100, score);
-            if (score < 82) continue;
+            if (score < 85) continue;
             if (isMidChop && (score < 92 || volRatio < 2.50)) continue;
-            const maxQtyByExp = Math.max(1, Math.floor((accountCapital * 0.50) / entry));
+            const maxQtyByExp = Math.max(1, Math.floor((intradayCapital * 0.50 * leverage) / entry));
             const qty = Math.max(1, Math.min(Math.floor(riskBudget / riskPerShare), maxQtyByExp));
+            if (qty < 2 || Math.round(qty * riskPerShare) < 200) continue;
             const t1 = side === 'BUY' ? round_(entry + 1.5 * riskPerShare, 2) : round_(entry - 1.5 * riskPerShare, 2);
             const t2 = side === 'BUY' ? round_(entry + 2.5 * riskPerShare, 2) : round_(entry - 2.5 * riskPerShare, 2);
 
@@ -6901,6 +6934,23 @@ function ensureAlertSettingsExist_() {
   if (!sh || sh.getLastRow() <= 1) return;
   const existingKeys = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0]).trim());
   const newRows = [];
+
+  // Migrate legacy ₹5L / 0.5% intraday sizing cleanly to ₹20K dedicated Intraday Budget (2% = ₹400/trade)
+  if (existingKeys.indexOf('INTRADAY_CAPITAL') === -1) {
+    newRows.push(['INTRADAY_CAPITAL', 20000, 'Dedicated Total Intraday Budget in INR (₹20,000)']);
+    if (existingKeys.indexOf('INTRADAY_RISK_PCT') !== -1 && Number(getSetting_('INTRADAY_RISK_PCT', 0.5)) === 0.5) {
+      setSetting_('INTRADAY_RISK_PCT', 2.0);
+    }
+    if (Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', 75)) < 85) {
+      setSetting_('INTRADAY_MIN_ALERT_SCORE', 85);
+    }
+  }
+  if (existingKeys.indexOf('INTRADAY_DAILY_MAX_LOSS') === -1) {
+    newRows.push(['INTRADAY_DAILY_MAX_LOSS', 800, 'Hard daily intraday stop-loss limit in INR (4% of ₹20K = ₹800/day)']);
+  }
+  if (existingKeys.indexOf('INTRADAY_MARGIN_LEVERAGE') === -1) {
+    newRows.push(['INTRADAY_MARGIN_LEVERAGE', 5, 'Broker MIS intraday leverage (default 5x)']);
+  }
   
   const savedToken = getTelegramToken_();
   const savedChatId = getTelegramChatId_();
@@ -7037,7 +7087,8 @@ function dispatchIntradayAlerts_(topSetups, isManual = false) {
     return statusMap;
   }
 
-  const minScore = Math.max(80, Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', 80)));
+  const minScore = Math.max(85, Number(getSetting_('INTRADAY_MIN_ALERT_SCORE', 85)));
+  const intraCap = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
   const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyyMMdd');
   const nowHHmm = Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm');
   const sp = PropertiesService.getScriptProperties();
@@ -7082,8 +7133,8 @@ function dispatchIntradayAlerts_(topSetups, isManual = false) {
             '🛑 <b>Stop Loss:</b> ₹' + round_(s.stopLoss, 2) + ' (Risk: ₹' + riskAmt + ')\n' +
             '🎯 <b>Target 1 (1:1.5):</b> ₹' + round_(s.target1, 2) + '\n' +
             '🎯 <b>Target 2 (1:2.5):</b> ₹' + round_(s.target2, 2) + '\n' +
-            '📦 <b>Suggested Qty:</b> ' + s.tradeQty + ' shares (5x Margin: ₹' + Number(s.investedMargin).toLocaleString('en-IN') + ')\n' +
-            '🛡️ <b>Risk Budget:</b> ₹' + Number(s.maxRisk).toLocaleString('en-IN') + '\n' +
+            '📦 <b>Suggested Qty:</b> ' + s.tradeQty + ' shares (5x MIS Margin: ₹' + Number(s.investedMargin).toLocaleString('en-IN') + ' / ₹' + intraCap.toLocaleString('en-IN') + ' Pool)\n' +
+            '🛡️ <b>Risk Budget:</b> ₹' + Number(s.maxRisk).toLocaleString('en-IN') + ' (Max Loss Cap)\n' +
             '📈 <b>VWAP:</b> ₹' + round_(s.vwap, 2) + ' | <b>CPR:</b> ' + s.cprStatus + '\n' +
             '💡 <b>Advisory:</b> ' + s.advisory + '\n' +
             '⏰ <b>Signal Time:</b> ' + (s.time || nowHHmm) + ' IST\n' +
