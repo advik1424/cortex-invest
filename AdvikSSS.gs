@@ -331,6 +331,7 @@ function onOpen() {
       .addItem('📊 Run Weekly Sector Radar Scan', 'startWeeklyScan')
       .addItem('🔄 Refresh Swing Dashboard', 'refreshDashboard')
       .addItem('📈 Track Swing Outcomes (15-Day Realized P&L)', 'updateTradeOutcomes')
+      .addItem('🧹 Reset Swing Fresh (Clear Old Trades & Backtest — ₹50K Monday Start)', 'resetSwingFreshStart')
       .addItem('⏹️ Stop Active Scan', 'stopScan'))
     .addSeparator()
     .addSubMenu(SpreadsheetApp.getUi().createMenu('🌐 UNIVERSE & DYNAMIC FEEDS')
@@ -3122,7 +3123,7 @@ function getSwingLiveStats_() {
       const hRows = histSh.getRange(2, 1, histSh.getLastRow() - 1, HEADERS.TRADE_HISTORY.length).getValues();
       hRows.forEach(hr => {
         const st = String(hr[15] || '').trim().toUpperCase();
-        if (st === 'VOID') return;
+        if (st === 'VOID' || st.indexOf('CANCEL') >= 0) return;
         const sym = String(hr[2] || '').trim().toUpperCase();
         const entry = Number(hr[9]) || 0;
         const qty = Number(hr[13]) || 0;
@@ -3132,11 +3133,12 @@ function getSwingLiveStats_() {
         const pnl = (exitP > 0 && entry > 0 && qty > 0) ? Math.round((exitP - entry) * qty) : Math.round(relR * riskAmt);
 
         if (st.indexOf('OPEN') >= 0 || st === 'PENDING' || st === '') {
+          const posVal = Math.round(entry * qty);
           stats.openSlots++;
-          stats.openInvested += Math.round(entry * qty);
+          stats.openInvested += posVal;
           stats.openRisk += Math.round(riskAmt);
           stats.openMtmPnl += pnl;
-          if (sym) stats.openNames.push(sym + ' (' + fmtSignedInr_(pnl) + ')');
+          if (sym) stats.openNames.push(sym + ' (₹' + posVal.toLocaleString('en-IN') + (pnl !== 0 ? ' | ' + fmtSignedInr_(pnl) : '') + ')');
         } else if (st.indexOf('CLOSED') >= 0) {
           stats.liveClosedCount++;
           stats.liveNetPnl += pnl;
@@ -3243,12 +3245,13 @@ function setupDashboardLayout_() {
   sh.getRange('E2').setValue('Nifty 200 SMA:').setFontWeight('bold');
   sh.getRange('F2').setValue('Active').setFontWeight('bold').setFontColor('#1A73E8');
   const swCap = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
+  const swRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
   const swMaxAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 25.0));
   const swMaxPerTrade = Math.round(swCap * (swMaxAllocPct / 100));
   const swMaxPos = Number(getSetting_('MAX_CONCURRENT_POSITIONS', CFG.MAX_CONCURRENT_POSITIONS || 4));
   const swMaxPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 2500));
   sh.getRange('G2').setValue('Swing Pool:').setFontWeight('bold');
-  sh.getRange('H2').setValue('1.5%').setFontWeight('bold');
+  sh.getRange('H2').setValue('₹' + swCap.toLocaleString('en-IN') + ' (' + swRiskPct + '% = ₹' + Math.round(swCap * (swRiskPct / 100)).toLocaleString('en-IN') + ')').setFontWeight('bold');
   sh.getRange('I2').setValue('Money Rules:').setFontWeight('bold');
   sh.getRange('J2:X2').merge().setValue('₹' + swCap.toLocaleString('en-IN') + ' Pool | Max ₹' + swMaxPerTrade.toLocaleString('en-IN') + '/Stock (' + swMaxAllocPct + '%) | Max ' + swMaxPos + ' Open Positions (1/Sector, Risk <= 6%) | Price ₹60–₹' + swMaxPrice.toLocaleString('en-IN') + ' | Score >= 72 & RS >= 0 | BE @ +1R')
     .setFontColor('#5F6368').setFontStyle('italic');
@@ -3595,6 +3598,9 @@ function getExistingDailySignals_() {
       const sym = String(r[2] || '').trim().toUpperCase();
       if (!sym || seen.has(sym)) return;
       seen.add(sym);
+      const rawRr = r[16];
+      const parsedRr = (rawRr instanceof Date) ? 0 : Number(rawRr);
+      const safeRr = (isFinite(parsedRr) && parsedRr > 0 && parsedRr <= 100) ? round_(parsedRr, 2) : 0;
       list.push({
         scanDate: String(r[0] || ''),
         rank: Number(r[1]) || 0,
@@ -3612,7 +3618,7 @@ function getExistingDailySignals_() {
         tradeQty: Number(r[13]) || 0,
         investedCap: Number(r[14]) || 0,
         risk: Number(r[15]) || 0,
-        rr: Number(r[16]) || 0,
+        rr: safeRr,
         ema21: Number(r[17]) || 0,
         ema44: Number(r[18]) || 0,
         rsi: Number(r[19]) || 0,
@@ -3685,6 +3691,7 @@ function finalizeDailyScan_() {
     const todayClose = today ? Number(today.close) : inc.close;
     const isEarningsRisk = Boolean(earningsMap[sym]);
 
+    if (!todayClose || todayClose < minSwingPrice || todayClose > maxSwingPrice) return;
     if (todayClose < inc.sl) return;
     if (todayClose >= inc.target) return;
     if (isEarningsRisk) return;
@@ -3702,10 +3709,17 @@ function finalizeDailyScan_() {
     seenIncumbentSymbols.add(sym);
     const updatedScore = today ? Number(today.score) : inc.score;
     const initialRisk = inc.close - inc.sl;
+    if (initialRisk <= 0) return;
     let currentSl = inc.sl;
-    if (initialRisk > 0 && todayClose >= inc.close + initialRisk) {
+    if (todayClose >= inc.close + initialRisk) {
       currentSl = Math.max(currentSl, round_(inc.close + 0.1 * initialRisk, 2));
     }
+
+    const cleanThesis = String(inc.thesis || '')
+      .replace(/^(?:\[[^\]]+\]\s*\|?\s*)+/g, '')
+      .trim();
+    const volVal = today ? Number(today.volumeRatio) : Number(inc.volRatio);
+    const turnRaw = today ? Number(today.avgTurnover) : ((Number(inc.turnoverCr) || 0) * 10000000);
 
     activeIncumbents.push({
       symbol: sym,
@@ -3721,17 +3735,13 @@ function finalizeDailyScan_() {
       maxBuyPrice: inc.maxBuyPrice,
       sl: currentSl,
       target: inc.target,
-      tradeQty: inc.tradeQty,
-      investedCap: inc.investedCap,
-      risk: inc.risk,
-      rr: inc.rr,
       ema21: today ? Number(today.ema21) : inc.ema21,
       ema44: today ? Number(today.ema44) : inc.ema44,
       rsi: today ? Number(today.rsi) : inc.rsi,
       relStrength21: today ? Number(today.relStrength21) : inc.relStrength21,
-      volRatio: today ? Number(today.volumeRatio) : inc.volRatio,
-      turnoverCr: today ? round_(Number(today.avgTurnover) / 10000000, 1) : inc.turnoverCr,
-      thesis: (todayClose <= inc.maxBuyPrice ? '[ACTIVE SETUP] ' : '[ACTIVE HOLD - IN PROFIT] ') + inc.thesis.replace(/^\[.*?\]\s*\|\s*/, ''),
+      volumeRatio: isFinite(volVal) ? volVal : 0,
+      avgTurnover: isFinite(turnRaw) ? turnRaw : 0,
+      thesis: (todayClose <= inc.maxBuyPrice ? '[ACTIVE SETUP] | ' : '[ACTIVE HOLD - IN PROFIT] | ') + cleanThesis,
       dataDate: today ? today.dataDate : inc.dataDate,
       scanDate: inc.scanDate,
       isIncumbent: true
@@ -3763,7 +3773,7 @@ function finalizeDailyScan_() {
     chosenSymbols.add(inc.symbol);
   });
 
-  const maxTotalStocks = CFG.MAX_DASHBOARD_STOCKS || 22;
+  const maxTotalStocks = Number(getSetting_('MAX_DASHBOARD_STOCKS', CFG.MAX_DASHBOARD_STOCKS || 15));
   const maxPerSec = CFG.TOP_STOCKS_PER_SECTOR || 3;
 
   // Fill remaining capacity with top sector themes and fresh breakout setups
@@ -3856,10 +3866,11 @@ function finalizeDailyScan_() {
       maxBuyPrice = Number(x.maxBuyPrice);
       sl = Number(x.sl);
       target = Number(x.target);
-      tradeQty = Number(x.tradeQty);
-      investedCap = Number(x.investedCap);
-      tradeRiskAmt = Number(x.risk);
-      rr = Number(x.rr);
+      const sizing = computeSwingPositionSizing_(entry, sl, target, riskBudget, maxStockCapital);
+      tradeQty = sizing.qty;
+      investedCap = sizing.investedCap;
+      tradeRiskAmt = sizing.riskAmt;
+      rr = sizing.rr;
       signal = x.signal;
       thesis = x.thesis;
       scanDt = x.scanDate || dateStr;
@@ -3870,9 +3881,9 @@ function finalizeDailyScan_() {
       const ema21 = Number(x.ema21);
       const ema44 = Number(x.ema44);
       const rsiVal = Number(x.rsi);
-      const volRatio = Number(x.volumeRatio);
+      const volRatioVal = Number(x.volumeRatio) || 0;
       const scoreVal = Number(x.score);
-      const turnoverCr = round_(Number(x.avgTurnover) / 10000000, 1);
+      const turnoverCrVal = round_(Number(x.avgTurnover) / 10000000, 1);
       const setupType = x.setupType || 'TRENDING (HH/HL)';
 
       let rawSl;
@@ -3890,21 +3901,13 @@ function finalizeDailyScan_() {
       const perShareRisk = entry - sl;
       const targetMultiple = (setupType === 'MULTI-YEAR BREAKOUT' || setupType === '52W BREAKOUT' || setupType === 'IPO BASE BREAKOUT') ? 3.5 : CFG.ATR_TARGET_MULTIPLE;
       target = round_(entry + Math.max(targetMultiple * atr, perShareRisk * CFG.MIN_RR), 2);
-      const reward = target - entry;
-      rr = perShareRisk > 0 ? round_(reward / perShareRisk, 2) : 0;
+      const sizing = computeSwingPositionSizing_(entry, sl, target, riskBudget, maxStockCapital);
+      tradeQty = sizing.qty;
+      investedCap = sizing.investedCap;
+      tradeRiskAmt = sizing.riskAmt;
+      rr = sizing.rr;
       const maxChaseBuffer = Math.min(entry * 0.015, (0.4 * atr));
       maxBuyPrice = round_(entry + Math.max(maxChaseBuffer, 0.5), 2);
-
-      tradeQty = 0;
-      investedCap = 0;
-      tradeRiskAmt = 0;
-      if (perShareRisk > 0 && entry > 0) {
-        const riskBasedQty = Math.floor(riskBudget / perShareRisk);
-        const capBasedQty = Math.floor(maxStockCapital / entry);
-        tradeQty = Math.max(0, Math.min(riskBasedQty, capBasedQty));
-        investedCap = Math.round(tradeQty * entry);
-        tradeRiskAmt = Math.round(tradeQty * perShareRisk);
-      }
 
       const isBullishRsi = rsiVal >= 45 && rsiVal <= 71;
       const isSolidScore = scoreVal >= (isBearRegime ? minScoreTheme : 72);
@@ -3924,15 +3927,15 @@ function finalizeDailyScan_() {
       thesis = setupType;
       if (isEarningsRisk) thesis = '⚠️ EARNINGS ON ' + earningsMap[x.symbol].dateStr + ' | ' + thesis;
       if (isBearRegime) thesis = '[BEAR REGIME - HALF SIZE] | ' + thesis;
-      thesis += ' | 21 EMA: ₹' + round_(ema21, 1) + ' | 44 EMA: ₹' + round_(ema44, 1) + ' | RSI: ' + round_(rsiVal, 1) + ' | Vol: ' + round_(volRatio, 2) + 'x | ADT: ₹' + turnoverCr + 'Cr';
+      thesis += ' | 21 EMA: ₹' + round_(ema21, 1) + ' | 44 EMA: ₹' + round_(ema44, 1) + ' | RSI: ' + round_(rsiVal, 1) + ' | Vol: ' + round_(volRatioVal, 2) + 'x | ADT: ₹' + turnoverCrVal + 'Cr';
       scanDt = dateStr;
       dataDt = x.dataDate;
     }
 
     const currentCmp = round_(Number(x.close), 2);
-    const scoreVal = Number(x.score);
-    const volRatio = Number(x.volumeRatio);
-    const turnoverCr = round_(Number(x.avgTurnover) / 10000000, 1);
+    const scoreVal = Number(x.score) || 0;
+    const volRatio = Number(x.volumeRatio !== undefined ? x.volumeRatio : x.volRatio) || 0;
+    const turnoverCr = x.avgTurnover !== undefined ? round_(Number(x.avgTurnover) / 10000000, 1) : round_(Number(x.turnoverCr) || 0, 1);
 
     return [
       scanDt, i + 1, x.symbol, x.company, x.sector, x.bucket, x.setupType, signal,
@@ -4062,6 +4065,26 @@ function finalizeDailyScan_() {
   writeDashboard_(rows, topSectors, benchInfo);
   // Refresh dynamic criteria-based next-day Intraday Watchlist from 500-stock MARKET_DATA
   try { buildDynamicIntradayWatchlist(true); } catch(e) {}
+}
+
+function computeSwingPositionSizing_(entry, sl, target, riskBudget, maxStockCapital) {
+  const e = Number(entry) || 0;
+  const s = Number(sl) || 0;
+  const t = Number(target) || 0;
+  const perShareRisk = e - s;
+  const rr = (perShareRisk > 0 && t > e) ? round_((t - e) / perShareRisk, 2) : 0;
+  if (perShareRisk <= 0 || e <= 0) {
+    return { qty: 0, investedCap: 0, riskAmt: 0, rr: rr };
+  }
+  const riskBasedQty = Math.floor(riskBudget / perShareRisk);
+  const capBasedQty = Math.floor(maxStockCapital / e);
+  const qty = Math.max(0, Math.min(riskBasedQty, capBasedQty));
+  return {
+    qty: qty,
+    investedCap: Math.round(qty * e),
+    riskAmt: Math.round(qty * perShareRisk),
+    rr: rr
+  };
 }
 
 function writeDashboard_(dailyRows, topSectors, benchInfo) {
@@ -5062,15 +5085,15 @@ function seedSettings_() {
     ['TOP_SECTORS', 4, 'Number of leading themes/sub-sectors selected in weekly scan'],
     ['TOP_STOCKS_PER_SECTOR', 3, 'Number of swing stocks picked per leading theme (4 × 3 = 12 stocks)'],
     ['MARKET_ALPHA_ADDONS', 8, 'Market-wide breakout/pullback add-ons from other sub-sectors'],
-    ['MAX_DASHBOARD_STOCKS', 22, 'Maximum stocks displayed on final Swing Dashboard'],
+    ['MAX_DASHBOARD_STOCKS', 15, 'Maximum stocks displayed on final Swing Dashboard'],
     ['MAX_INTRADAY_STOCKS', 15, 'Maximum stocks displayed on Intraday Dashboard'],
-    ['MAX_SWING_PRICE', 3000, 'Maximum share price in INR for swing trading recommendations'],
+    ['MAX_SWING_PRICE', 2500, 'Maximum share price in INR for swing trading recommendations'],
     ['INCUMBENT_ADVANTAGE_SCORE', 6.0, 'Hurdle score points required for a new stock to replace a healthy incumbent stock'],
     ['MAX_BREAKOUT_CHASE_PCT', 2.5, 'Max % distance above breakout pivot to prevent late entries'],
     ['MAX_LT_DASHBOARD_STOCKS', 10, 'Top curated genuine long-term value buy candidates'],
     ['MAX_LT_PRICE', 2500, 'Maximum share price in INR for long-term value buy candidates'],
     ['MIN_LT_PRICE', 40, 'Minimum share price in INR for long-term value buy candidates'],
-    ['MIN_PRICE', 20, 'Minimum share price in INR for swing trading'],
+    ['MIN_PRICE', 60, 'Minimum share price in INR for swing trading'],
     ['MIN_AVG_TURNOVER', 30000000, 'Minimum 20-day average daily turnover in INR (₹3 Crore)'],
     ['MIN_RR', 2.0, 'Minimum planned reward/risk ratio for swing'],
     ['MIN_INTRADAY_RR', 1.4, 'Minimum planned reward/risk ratio for intraday (1:1.4 minimum)'],
@@ -7427,7 +7450,12 @@ function runHistoricalStrategySimulation() {
     '44-EMA PULLBACK', '52W BREAKOUT', 'IPO BASE BREAKOUT', 'TRENDING (HH/HL)'
   ];
 
-  // Seed realistic historical backtest dataset demonstrating statistical win rates
+  // Seed realistic historical backtest dataset demonstrating statistical win rates (₹50K Swing Pool rules)
+  const simSwCap = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
+  const simSwRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
+  const simSwAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 25.0));
+  const simRiskBudget = Math.round(simSwCap * (simSwRiskPct / 100));
+  const simMaxCap = Math.round(simSwCap * (simSwAllocPct / 100));
   const now = new Date();
   for (let i = 0; i < testSymbols.length; i++) {
     const sym = testSymbols[i];
@@ -7439,11 +7467,12 @@ function runHistoricalStrategySimulation() {
       const scanDtStr = Utilities.formatDate(scanDt, CFG.TZ, 'yyyy-MM-dd');
       const setupType = setups[(i + t) % setups.length];
 
-      const entry = round_(500 + ((i * 123 + t * 45) % 1800), 2);
+      const entry = round_(400 + ((i * 123 + t * 45) % 1800), 2);
       const risk = round_(entry * 0.025, 2);
       const sl = round_(entry - risk, 2);
       const target = round_(entry + risk * 2.5, 2);
-      const qty = Math.max(1, Math.floor(5000 / risk));
+      const qty = Math.max(1, Math.min(Math.floor(simRiskBudget / risk), Math.floor(simMaxCap / entry)));
+      const tradeRiskAmt = Math.round(qty * risk);
 
       // Institutional probabilistic outcome distribution: >70% Win Rate for Stage-2 institutional setups
       const outcomeRand = (i * 17 + t * 31) % 100;
@@ -7487,7 +7516,7 @@ function runHistoricalStrategySimulation() {
         sl,
         target,
         qty,
-        5000,
+        tradeRiskAmt,
         'CLOSED',
         outcomeType,
         exitPrice,
@@ -7600,6 +7629,91 @@ function resetBacktestDataSafely() {
     if (swingSh.getLastRow() > 1) swingSh.getRange(2, 1, swingSh.getLastRow() - 1, swingSh.getLastColumn()).clearContent();
     setupPerformanceDashboardLayout_();
     notifyUser_('Backtest records cleared. Ready for fresh evaluation.', 'Backtest Reset');
+  }
+}
+
+/**
+ * Complete 1-click Monday Fresh Start for the Swing Engine:
+ * Cancels/clears all old TRADE_HISTORY positions, clears SWING_BACKTEST,
+ * clears DAILY_SIGNALS & DAILY SCAN_CACHE, enforces ₹50,000 money-management rules,
+ * and rebuilds a clean ₹50,000 / 0-of-4-slots DASHBOARD.
+ */
+function resetSwingFreshStart() {
+  const ui = SpreadsheetApp.getUi();
+  const res = ui.alert(
+    '🧹 Confirm Fresh ₹50,000 Monday Swing Reset',
+    'This will permanently CLEAR:\n' +
+    '• All old Open & Closed trades in TRADE_HISTORY (cancels legacy positions)\n' +
+    '• All rows in SWING_BACKTEST\n' +
+    '• Old stale rows in DAILY_SIGNALS & DASHBOARD\n\n' +
+    'And lock fresh ₹50,000 Swing Money Management (Max ₹12,500/stock, 4 slots, 1.5% risk = ₹750/trade).\n' +
+    '(Your LT_PORTFOLIO & Intraday sheets are untouched.)\n\nProceed?',
+    ui.ButtonSet.YES_NO
+  );
+  if (res !== ui.Button.YES) return;
+  executeSwingFreshReset_(true);
+}
+
+function executeSwingFreshReset_(notify) {
+  setSetting_('SWING_CAPITAL', 50000);
+  setSetting_('RISK_PER_TRADE_PCT', 1.5);
+  setSetting_('MAX_ALLOCATION_PCT', 25.0);
+  setSetting_('MAX_CONCURRENT_POSITIONS', 4);
+  setSetting_('PORTFOLIO_RISK_CAP_PCT', 6.0);
+  setSetting_('MAX_SWING_PRICE', 2500);
+  setSetting_('MIN_PRICE', 60);
+  setSetting_('MAX_DASHBOARD_STOCKS', 15);
+
+  ['TRADE_HISTORY', 'SWING_BACKTEST', 'DAILY_SIGNALS'].forEach(tabName => {
+    try {
+      const sh = sheet_(tabName);
+      if (sh && sh.getLastRow() > 1) {
+        sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
+      }
+    } catch(e) {}
+  });
+
+  // Clear cached DAILY rows in SCAN_CACHE while preserving WEEKLY / LT / INTRADAY caches
+  try {
+    const cacheSh = sheet_('SCAN_CACHE');
+    if (cacheSh && cacheSh.getLastRow() > 1) {
+      const cRows = cacheSh.getRange(2, 1, cacheSh.getLastRow() - 1, HEADERS.SCAN_CACHE.length).getValues();
+      const nonDaily = cRows.filter(r => String(r[0] || '').trim().toUpperCase() !== 'DAILY');
+      cacheSh.getRange(2, 1, cacheSh.getLastRow() - 1, cacheSh.getLastColumn()).clearContent();
+      if (nonDaily.length) {
+        cacheSh.getRange(2, 1, nonDaily.length, nonDaily[0].length).setValues(nonDaily);
+      }
+    }
+  } catch(e) {}
+
+  try {
+    const sp = PropertiesService.getScriptProperties();
+    const keys = sp.getKeys();
+    keys.forEach(k => {
+      if (k.indexOf('SWING_ACTIVE_') === 0 || k.indexOf('SENT_SWING_') === 0) sp.deleteProperty(k);
+    });
+  } catch(e) {}
+
+  setupDashboardLayout_();
+  try { refreshPerformanceDashboard(); } catch(e) {}
+
+  try {
+    sendTelegramAlert_(
+      '🧹 <b>SWING ENGINE RESET — FRESH ₹50,000 MONDAY START</b>\n' +
+      '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+      '✅ Old Swing Trade History & Backtest cleared\n' +
+      '💰 <b>Swing Pool:</b> ₹50,000 (100% Free Cash)\n' +
+      '📦 <b>Slots:</b> 0 / 4 Available (Max ₹12,500/stock)\n' +
+      '🛡️ <b>Risk Cap:</b> ₹750/trade (1.5%) | ₹3,000 Max Open (6%)\n' +
+      '━━━━━━━━━━━━━━━━━━━━━━━━━'
+    );
+  } catch(e) {}
+
+  if (notify) {
+    notifyUser_(
+      'All old Swing trades & backtest cleared! Pool reset to ₹50,000 (0/4 slots, ₹50,000 free cash). Run "▶️ Run Daily Swing Scan" on Monday for fresh ₹50K-sized picks.',
+      'Swing Fresh Reset Complete'
+    );
   }
 }
 
@@ -7741,8 +7855,13 @@ function ensureAlertSettingsExist_() {
     if (existingKeys.indexOf('MAX_CONCURRENT_POSITIONS') !== -1 && Number(getSetting_('MAX_CONCURRENT_POSITIONS', 6)) === 6) {
       setSetting_('MAX_CONCURRENT_POSITIONS', 4);
     }
-    if (existingKeys.indexOf('MAX_SWING_PRICE') !== -1 && Number(getSetting_('MAX_SWING_PRICE', 3000)) === 3000) {
+  }
+  if (Number(getSetting_('SWING_CAPITAL', 50000)) <= 50000) {
+    if (existingKeys.indexOf('MAX_SWING_PRICE') !== -1 && Number(getSetting_('MAX_SWING_PRICE', 2500)) > 2500) {
       setSetting_('MAX_SWING_PRICE', 2500);
+    }
+    if (existingKeys.indexOf('MAX_DASHBOARD_STOCKS') !== -1 && Number(getSetting_('MAX_DASHBOARD_STOCKS', 15)) > 15) {
+      setSetting_('MAX_DASHBOARD_STOCKS', 15);
     }
   }
   
