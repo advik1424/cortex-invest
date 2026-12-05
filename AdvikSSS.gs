@@ -1900,8 +1900,8 @@ function removeDailySwingTrigger(showNotification = true) {
  * Fetches institutional fundamentals (P/E, ROE, Debt/Equity, PAT Growth, Revenue Growth, Promoter %, Inst %)
  * from Yahoo Finance quoteSummary API with bulletproof fallbacks and adaptive unit scaling.
  */
-function fetchYahooFundamentals_(ticker) {
-  const defaultFund = {
+function defaultYahooFundamentals_() {
+  return {
     pe: 0,
     pb: 0,
     roe: 0,
@@ -1916,19 +1916,103 @@ function fetchYahooFundamentals_(ticker) {
     isHighDebt: false,
     redFlags: []
   };
+}
 
+function yahooFundamentalsRequest_(ticker) {
+  return {
+    url: CFG.YAHOO_QUOTE_BASE + encodeURIComponent(ticker) + '?modules=financialData,defaultKeyStatistics,summaryDetail',
+    muteHttpExceptions: true,
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+  };
+}
+
+function fetchYahooFundamentals_(ticker) {
+  const defaultFund = defaultYahooFundamentals_();
   try {
-    const url = CFG.YAHOO_QUOTE_BASE + encodeURIComponent(ticker) + '?modules=financialData,defaultKeyStatistics,summaryDetail';
-    const resp = UrlFetchApp.fetch(url, {
-      muteHttpExceptions: true,
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-    });
-
+    const req = yahooFundamentalsRequest_(ticker);
+    const resp = UrlFetchApp.fetch(req.url, req);
     if (!resp || resp.getResponseCode() !== 200) return defaultFund;
     return parseFundamentalsJson_(resp.getContentText(), defaultFund);
   } catch(e) {
     return defaultFund;
   }
+}
+
+function fetchYahooFundamentalsBatch_(yahooTickers) {
+  const results = (yahooTickers || []).map(() => defaultYahooFundamentals_());
+  if (!yahooTickers || !yahooTickers.length) return results;
+
+  const CHUNK_SIZE = 20;
+  for (let start = 0; start < yahooTickers.length; start += CHUNK_SIZE) {
+    const slice = yahooTickers.slice(start, start + CHUNK_SIZE);
+    const reqs = slice.map(t => yahooFundamentalsRequest_(t));
+    let resps = [];
+    try {
+      resps = UrlFetchApp.fetchAll(reqs);
+    } catch(e) {
+      resps = reqs.map(req => {
+        try { return UrlFetchApp.fetch(req.url, req); } catch(err) { return null; }
+      });
+    }
+    resps.forEach((resp, idx) => {
+      if (resp && resp.getResponseCode() === 200) {
+        results[start + idx] = parseFundamentalsJson_(resp.getContentText(), defaultYahooFundamentals_());
+      }
+    });
+  }
+  return results;
+}
+
+function loadLtDashboardSnapshot_() {
+  const map = {};
+  const champions = [];
+  try {
+    const sh = SpreadsheetApp.getActive().getSheetByName(CFG.SHEETS.LT_DASHBOARD);
+    if (!sh || sh.getLastRow() < 5) return { map: map, champions: champions };
+    const vals = sh.getRange(5, 1, sh.getLastRow() - 4, HEADERS.LT_DASHBOARD.length).getValues();
+    vals.forEach(row => {
+      const sym = String(row[1] || '').trim().toUpperCase();
+      if (!sym) return;
+      const pe = Number(row[11]) || 0;
+      const roe = Number(row[12]) || 0;
+      const de = Number(row[13]) || 0;
+      const patGrowthYoY = Number(row[14]) || 0;
+      const promoter = Number(row[15]) || 0;
+      const inst = Number(row[16]) || 0;
+      const grade = String(row[17] || '');
+      const verdict = String(row[18] || '');
+      const score = Number(row[5]) || 0;
+      map[sym] = { pe: pe, roe: roe, debtToEquity: de, patGrowthYoY: patGrowthYoY, promoterHolding: promoter, instHolding: inst, grade: grade };
+      if (grade.indexOf('RED FLAG') < 0 && (verdict.indexOf('BUY') >= 0 || verdict.indexOf('ACCUMULATE') >= 0 || grade.indexOf('A') >= 0)) {
+        champions.push({ symbol: sym, score: score, grade: grade, verdict: verdict });
+      }
+    });
+    champions.sort((a, b) => b.score - a.score);
+  } catch(e) {}
+  return { map: map, champions: champions };
+}
+
+function enrichFundamentalsForSymbol_(sym, fund, ltDashMap) {
+  const cached = ltDashMap && ltDashMap[sym] ? ltDashMap[sym] : null;
+  if (cached) {
+    if (fund.pe <= 0 && cached.pe > 0) fund.pe = cached.pe;
+    if (fund.roe === 0 && cached.roe !== 0) fund.roe = cached.roe;
+    if (fund.debtToEquity === 0 && cached.debtToEquity > 0) fund.debtToEquity = cached.debtToEquity;
+    if (fund.patGrowthYoY === 0 && cached.patGrowthYoY !== 0) fund.patGrowthYoY = cached.patGrowthYoY;
+    if (fund.promoterHolding === 0 && cached.promoterHolding > 0) fund.promoterHolding = cached.promoterHolding;
+    if (fund.instHolding === 0 && cached.instHolding > 0) fund.instHolding = cached.instHolding;
+  }
+  const isBluechip = MOAT_LEADERS[sym] !== undefined;
+  if (fund.redFlags.length === 0) {
+    if (fund.roe >= 15 && fund.debtToEquity <= 0.8 && (fund.instHolding >= 20 || fund.promoterHolding >= 45 || isBluechip)) {
+      fund.grade = 'A (INSTITUTIONAL MOAT)';
+    } else if (isBluechip && fund.roe === 0 && fund.debtToEquity === 0) {
+      fund.grade = 'A (BLUECHIP MOAT — FALLBACK)';
+    } else if (fund.roe >= 10 && fund.debtToEquity <= 1.2) {
+      fund.grade = 'B+ (SOLID QUALITY)';
+    }
+  }
+  return fund;
 }
 
 function parseFundamentalsJson_(jsonText, defaultFund) {
@@ -2531,9 +2615,12 @@ function evaluateLtPortfolio() {
     return;
   }
 
-  notifyUser_('Auditing ' + validEntries.length + ' holdings against live prices & institutional fundamentals...', 'Portfolio Advisor');
+  notifyUser_('Auditing ' + validEntries.length + ' holdings against live prices, benchmark RS & fundamentals...', 'Portfolio Advisor');
 
-  const priceRequests = validEntries.map(e => yahooRequest_(defaultYahooTicker_(e.symbol, 'NSE')));
+  const yahooTickers = validEntries.map(e => defaultYahooTicker_(e.symbol, 'NSE'));
+  const priceRequests = yahooTickers.map(t => yahooRequest_(t));
+  priceRequests.push(yahooRequest_('^NSEI'));
+
   let priceResponses = [];
   try {
     priceResponses = UrlFetchApp.fetchAll(priceRequests);
@@ -2543,6 +2630,17 @@ function evaluateLtPortfolio() {
     });
   }
 
+  const benchResp = priceResponses.length > validEntries.length ? priceResponses[validEntries.length] : null;
+  const niftyBench = computeBenchmarkReturns_(benchResp);
+  const fundResults = fetchYahooFundamentalsBatch_(yahooTickers);
+  const ltDashSnap = loadLtDashboardSnapshot_();
+  const heldSet = {};
+  validEntries.forEach(e => { heldSet[e.symbol] = true; });
+  const topSwitchIdeas = ltDashSnap.champions
+    .filter(c => !heldSet[c.symbol])
+    .slice(0, 3)
+    .map(c => c.symbol);
+
   let totalCurrentVal = 0;
   let totalDeployCash = 0;
   let totalHarvestCash = 0;
@@ -2551,10 +2649,12 @@ function evaluateLtPortfolio() {
   let weightedRoeSum = 0;
   let weightedDeSum = 0;
   let weightedInstSum = 0;
+  let weightedConvictionSum = 0;
   let redFlagCount = 0;
   let above200SmaCount = 0;
 
   const sectorCapitalMap = {};
+  const actionAlerts = [];
 
   validEntries.forEach((entry, i) => {
     const resp = priceResponses[i];
@@ -2565,8 +2665,7 @@ function evaluateLtPortfolio() {
     const invested = entry.invested;
     const weightPct = totalInvested > 0 ? round_((invested / totalInvested) * 100, 1) : 0;
 
-    const yahooTicker = defaultYahooTicker_(sym, 'NSE');
-    const fund = fetchYahooFundamentals_(yahooTicker);
+    const fund = enrichFundamentalsForSymbol_(sym, fundResults[i] || defaultYahooFundamentals_(), ltDashSnap.map);
 
     if (!resp || resp.getResponseCode() !== 200) {
       r[5] = invested;
@@ -2580,9 +2679,10 @@ function evaluateLtPortfolio() {
       const json = JSON.parse(resp.getContentText());
       if (!json.chart || !json.chart.result || !json.chart.result[0]) return;
       const res = json.chart.result[0];
-      const q = res.indicators.quote[0];
-      const closes = (q.close || []).map(Number).filter(v => isFinite(v) && v > 0);
-      const highs = (q.high || []).map(Number).filter(v => isFinite(v) && v > 0);
+      const ohlc = extractAlignedOhlc_(res);
+      const closes = ohlc.closes;
+      const highs = ohlc.highs;
+      const lows = ohlc.lows;
 
       if (closes.length < 50) return;
 
@@ -2596,9 +2696,18 @@ function evaluateLtPortfolio() {
 
       const high52w = max_(highs.slice(Math.max(0, last - 250), last + 1));
       const discountFrom52W = high52w > 0 ? round_(((high52w - cmp) / high52w) * 100, 1) : 0;
-      const sma200 = mean_(closes.slice(Math.max(0, closes.length - Math.min(200, closes.length))));
+      const sma50 = sma_(closes, 50);
+      const sma200 = sma_(closes, 200);
+      const dist50Sma = sma50 > 0 ? round_(pct_(cmp, sma50), 1) : 0;
       const dist200Sma = sma200 > 0 ? round_(pct_(cmp, sma200), 1) : 0;
       const rsi = round_(rsi_(closes, 14), 1);
+      const atr14 = atr_(highs, lows, closes, 14);
+      const atrPct = cmp > 0 && atr14 > 0 ? round_((atr14 / cmp) * 100, 2) : 0;
+
+      const ret1M = closes.length >= 22 ? pct_(cmp, closes[last - 21]) : 0;
+      const ret3M = closes.length >= 64 ? pct_(cmp, closes[last - 63]) : 0;
+      const rs1M = niftyBench.ret1M !== null ? round_(ret1M - niftyBench.ret1M, 1) : 0;
+      const rs3M = niftyBench.ret3M !== null ? round_(ret3M - niftyBench.ret3M, 1) : 0;
 
       const isBluechip = MOAT_LEADERS[sym] !== undefined;
       const companyName = res.meta ? (res.meta.shortName || sym) : sym;
@@ -2613,6 +2722,21 @@ function evaluateLtPortfolio() {
 
       if (fund.isHighDebt || fund.isLossMaking) redFlagCount++;
 
+      const conviction = computeHoldingConviction_({
+        fund: fund,
+        isBluechip: isBluechip,
+        cmp: cmp,
+        sma50: sma50,
+        sma200: sma200,
+        rs3M: rs3M
+      });
+      weightedConvictionSum += (conviction * invested);
+
+      const trancheTriggerPx = round_(Math.min(buyPrice * 0.86, sma200 > 0 ? sma200 * 0.99 : buyPrice * 0.86), 1);
+      const trailingFloorPx = sma200 > 0 ? round_(sma200 * 0.95, 1) : round_(cmp * 0.88, 1);
+      const atrTrimZonePx = round_(cmp + (atr14 > 0 ? atr14 * 2.5 : cmp * 0.08), 1);
+      const techSuffix = ' [Conv ' + conviction + '/100 | 50SMA ₹' + round_(sma50, 1) + ' (' + (dist50Sma >= 0 ? '+' : '') + dist50Sma + '%) | RS3M vs Nifty ' + (rs3M >= 0 ? '+' : '') + rs3M + '% | ATR ' + atrPct + '%]';
+
       let recommendation = 'HOLD (NEUTRAL)';
       let actionQtyStr = '-';
       let actionCashStr = '-';
@@ -2625,15 +2749,29 @@ function evaluateLtPortfolio() {
         actionQtyStr = 'Sell All (' + qty + ')';
         actionCashStr = 'Salvage ₹' + Math.round(currentVal).toLocaleString('en-IN');
         totalSalvageCash += currentVal;
-        advicePlan = 'CRITICAL RED FLAG: Broken balance sheet (' + (fund.isHighDebt ? 'High Debt D/E ' + fund.debtToEquity : 'Loss Making Company') + '). Capital destruction risk. Sell all ' + qty + ' shares to salvage ₹' + Math.round(currentVal).toLocaleString('en-IN') + ' and redeploy into Top 10 Value Champions.';
+        const switchHint = topSwitchIdeas.length ? (' Rotate proceeds into Value Champions: ' + topSwitchIdeas.join(', ') + '.') : ' Redeploy into Top 10 Value Champions.';
+        advicePlan = 'CRITICAL RED FLAG: Broken balance sheet (' + (fund.isHighDebt ? 'High Debt D/E ' + fund.debtToEquity : 'Loss Making Company') + '). Sell all ' + qty + ' shares to salvage ₹' + Math.round(currentVal).toLocaleString('en-IN') + '.' + switchHint + techSuffix;
+        actionAlerts.push('🔴 EXIT ' + sym + ' (Salvage ₹' + Math.round(currentVal).toLocaleString('en-IN') + ')');
       }
-      // RULE 2: QUALITY STOCK IN DEEP VALUE FLOOR (Discipline Tranche 3)
-      else if ((isBluechip || fund.roe >= 12) && pnlPct <= -22 && cmp <= sma200 * 1.02 && rsi <= 38) {
+      // RULE 2: STRUCTURAL STAGE-4 BREAKDOWN (Non-Bluechip <200 SMA * 0.90, weak RS & weak ROE)
+      else if (!isBluechip && cmp < sma200 * 0.90 && cmp < sma50 && rs3M <= -10 && (fund.roe > 0 ? fund.roe < 12 : true) && weightPct >= 4.0) {
+        recommendation = '🟠 STAGE-4 REVIEW / REDUCE (50%)';
+        const reduceQty = Math.max(1, Math.floor(qty * 0.5));
+        const salvageHalf = reduceQty * cmp;
+        totalSalvageCash += salvageHalf;
+        actionQtyStr = 'Reduce ' + reduceQty + ' shares';
+        actionCashStr = 'Free ₹' + Math.round(salvageHalf).toLocaleString('en-IN');
+        const rotateHint = topSwitchIdeas.length ? (' Watch ' + topSwitchIdeas[0] + ' for rotation.') : '';
+        advicePlan = 'STAGE-4 BREAKDOWN: Trading ' + dist200Sma + '% below 200 SMA & lagging Nifty by ' + rs3M + '% (3M). Trim 50% (' + reduceQty + ' shares, freeing ₹' + Math.round(salvageHalf).toLocaleString('en-IN') + ') and wait for 50 SMA reclaim (₹' + round_(sma50, 1) + ') before adding.' + rotateHint + techSuffix;
+        actionAlerts.push('🟠 STAGE-4 REDUCE ' + sym + ' (-' + reduceQty + ' sh)');
+      }
+      // RULE 3: QUALITY STOCK IN DEEP VALUE FLOOR (Discipline Tranche 3)
+      else if ((isBluechip || fund.roe >= 12) && pnlPct <= -22 && cmp <= sma200 * 1.03 && rsi <= 38) {
         if (weightPct >= 18.0) {
           recommendation = '⚪ HOLD (CONCENTRATION CEILING REACHED)';
           actionQtyStr = '0 (Max Weight)';
           actionCashStr = '-';
-          advicePlan = 'Quality moat confirmed (ROE ' + fund.roe + '%, D/E ' + fund.debtToEquity + ') at deep discount (-' + round_(Math.abs(pnlPct), 1) + '%), but holding already accounts for ' + weightPct + '% of total portfolio. Hard-capped at 20% concentration ceiling to avoid overexposure.';
+          advicePlan = 'Quality moat confirmed (ROE ' + fund.roe + '%, D/E ' + fund.debtToEquity + ') at deep discount (-' + round_(Math.abs(pnlPct), 1) + '%), but holding already accounts for ' + weightPct + '% of portfolio. Hard-capped at 18-20% concentration.' + techSuffix;
         } else {
           recommendation = '🟢 DEEP ACCUMULATE (Tranche 3)';
           const addQty = Math.ceil(qty * 0.45);
@@ -2643,16 +2781,17 @@ function evaluateLtPortfolio() {
           actionQtyStr = '+' + addQty + ' shares';
           actionCashStr = 'Deploy ₹' + Math.round(reqCash).toLocaleString('en-IN');
           newAvgPriceStr = '₹' + round_(newAvgPrice, 2);
-          advicePlan = 'Institutional quality confirmed (ROE ' + fund.roe + '%, D/E ' + fund.debtToEquity + '). Down -' + round_(Math.abs(pnlPct), 1) + '% at 200 SMA floor. Deploy Tranche 3: Add ' + addQty + ' shares (₹' + Math.round(reqCash).toLocaleString('en-IN') + ') to lower avg to ₹' + round_(newAvgPrice, 1);
+          advicePlan = 'Institutional quality confirmed (ROE ' + fund.roe + '%, D/E ' + fund.debtToEquity + '). Down -' + round_(Math.abs(pnlPct), 1) + '% at 200 SMA floor. Deploy Tranche 3: Add ' + addQty + ' shares (₹' + Math.round(reqCash).toLocaleString('en-IN') + ') -> new avg ₹' + round_(newAvgPrice, 1) + '.' + techSuffix;
+          actionAlerts.push('🟢 DEEP ADD ' + sym + ' (+' + addQty + ' sh, ₹' + Math.round(reqCash).toLocaleString('en-IN') + ')');
         }
       }
-      // RULE 3: QUALITY STOCK AT 200 SMA SUPPORT (Tranche 2 Accumulation)
-      else if ((isBluechip || fund.roe >= 12) && pnlPct <= -14 && cmp <= sma200 * 1.05 && rsi <= 44) {
+      // RULE 4: QUALITY STOCK AT 200 SMA SUPPORT (Tranche 2 Accumulation)
+      else if ((isBluechip || fund.roe >= 12) && pnlPct <= -14 && cmp <= sma200 * 1.05 && rsi <= 45) {
         if (weightPct >= 18.0) {
           recommendation = '⚪ HOLD (CONCENTRATION CEILING REACHED)';
           actionQtyStr = '0 (Max Weight)';
           actionCashStr = '-';
-          advicePlan = 'High quality holding at 200 SMA support, but weight is ' + weightPct + '%. Capital ceiling reached. Do not average down further.';
+          advicePlan = 'High quality holding at 200 SMA support, but weight is ' + weightPct + '%. Concentration cap reached. Do not average down further.' + techSuffix;
         } else {
           recommendation = '🟢 AVERAGE DOWN (Tranche 2)';
           const addQty = Math.ceil(qty * 0.35);
@@ -2662,15 +2801,22 @@ function evaluateLtPortfolio() {
           actionQtyStr = '+' + addQty + ' shares';
           actionCashStr = 'Deploy ₹' + Math.round(reqCash).toLocaleString('en-IN');
           newAvgPriceStr = '₹' + round_(newAvgPrice, 2);
-          advicePlan = 'Quality balance sheet at 200 SMA support (ROE ' + fund.roe + '%, D/E ' + fund.debtToEquity + '). Down -' + round_(Math.abs(pnlPct), 1) + '%. Deploy Tranche 2: Add ' + addQty + ' shares (₹' + Math.round(reqCash).toLocaleString('en-IN') + ') to drop avg to ₹' + round_(newAvgPrice, 1);
+          advicePlan = 'Quality balance sheet at 200 SMA support (ROE ' + fund.roe + '%, D/E ' + fund.debtToEquity + '). Down -' + round_(Math.abs(pnlPct), 1) + '%. Deploy Tranche 2: Add ' + addQty + ' shares (₹' + Math.round(reqCash).toLocaleString('en-IN') + ') -> new avg ₹' + round_(newAvgPrice, 1) + '.' + techSuffix;
+          actionAlerts.push('🟢 TRANCHE-2 ' + sym + ' (+' + addQty + ' sh, ₹' + Math.round(reqCash).toLocaleString('en-IN') + ')');
         }
       }
-      // RULE 4: SMALL DRAWDOWN (-1% to -13%)
-      else if (pnlPct < 0 && pnlPct > -14) {
-        recommendation = '⚪ HOLD (WAIT FOR TRANCHE 2)';
-        advicePlan = 'Down -' + round_(Math.abs(pnlPct), 1) + '%. Fundamentals intact. Do not average prematurely. Wait for >= -14% discount at 200 SMA support before deploying Tranche 2.';
+      // RULE 5: OVERWEIGHT CONCENTRATION REBALANCE (>20% weight while profitable)
+      else if (weightPct > 20.0 && pnlPct > 0 && qty >= 2) {
+        recommendation = '🟠 REBALANCE OVERWEIGHT (>20% Cap)';
+        const trimQty = Math.max(1, Math.floor(qty * ((weightPct - 16.0) / weightPct)));
+        const harvestCash = trimQty * cmp;
+        totalHarvestCash += harvestCash;
+        actionQtyStr = 'Trim ' + trimQty + ' shares';
+        actionCashStr = 'Rebalance ₹' + Math.round(harvestCash).toLocaleString('en-IN');
+        advicePlan = 'Single-stock concentration reached ' + weightPct + '% (>20% cap). Rebalance ' + trimQty + ' shares toward ~16% weight to free ₹' + Math.round(harvestCash).toLocaleString('en-IN') + ' while retaining core compounder.' + techSuffix;
+        actionAlerts.push('🟠 REBALANCE ' + sym + ' (Trim ' + trimQty + ' sh)');
       }
-      // RULE 5: PARABOLIC OVERHEATED WINNER (Trim Profit)
+      // RULE 6: PARABOLIC OVERHEATED WINNER (Trim Profit)
       else if (dist200Sma > 35 && rsi > 76 && pnlPct > 40) {
         recommendation = '🟡 TRIM PROFIT (Harvest 25%)';
         const trimQty = Math.floor(qty * 0.25);
@@ -2678,17 +2824,29 @@ function evaluateLtPortfolio() {
         totalHarvestCash += harvestCash;
         actionQtyStr = 'Trim ' + trimQty + ' shares';
         actionCashStr = 'Harvest ₹' + Math.round(harvestCash).toLocaleString('en-IN');
-        advicePlan = 'Euphoric rally: +' + round_(dist200Sma, 1) + '% above 200 SMA with RSI ' + round_(rsi, 1) + '. Trim 25% (' + trimQty + ' shares) to lock ₹' + Math.round(harvestCash).toLocaleString('en-IN') + ' profit. Let remaining 75% compound.';
+        advicePlan = 'Euphoric rally: +' + round_(dist200Sma, 1) + '% above 200 SMA with RSI ' + round_(rsi, 1) + '. Trim 25% (' + trimQty + ' shares) to lock ₹' + Math.round(harvestCash).toLocaleString('en-IN') + '; trail core above ₹' + trailingFloorPx + '.' + techSuffix;
+        actionAlerts.push('🟡 TRIM ' + sym + ' (' + trimQty + ' sh, ₹' + Math.round(harvestCash).toLocaleString('en-IN') + ')');
       }
-      // RULE 6: HEALTHY COMPOUNDING WINNER
+      // RULE 7: HEALTHY COMPOUNDING WINNER
       else if (pnlPct >= 15 && cmp > sma200) {
         recommendation = '🟢 STRONG HOLD (COMPOUND)';
-        advicePlan = 'Healthy compounding in progress above 200 SMA (+' + round_(pnlPct, 1) + '%). High capital efficiency (ROE ' + fund.roe + '%). Let winners run.';
+        const trendNote = cmp > sma50 && rs3M > 0 ? 'Leading Nifty & holding 50 SMA. ' : 'Above 200 SMA. ';
+        advicePlan = trendNote + 'Healthy compounding (+' + round_(pnlPct, 1) + '%, ROE ' + fund.roe + '%). Trail stop below 200-SMA floor ₹' + trailingFloorPx + '; next partial trim near ₹' + atrTrimZonePx + '.' + techSuffix;
       }
-      // RULE 7: FAIR VALUE CONSOLIDATION
+      // RULE 8A: SMALL DRAWDOWN (-1% to -13%)
+      else if (pnlPct < 0 && pnlPct > -14) {
+        recommendation = '⚪ HOLD (WAIT FOR TRANCHE 2)';
+        advicePlan = 'Down -' + round_(Math.abs(pnlPct), 1) + '%. Fundamentals intact. Do not average early — next Tranche-2 buy zone near ₹' + trancheTriggerPx + ' (-14% / 200 SMA).' + techSuffix;
+      }
+      // RULE 8B: DEEPER DRAWDOWN PENDING RSI/THESIS CONFIRMATION
+      else if (pnlPct <= -14) {
+        recommendation = '⚪ HOLD (WAIT TRANCHE CONFIRMATION)';
+        advicePlan = 'Down -' + round_(Math.abs(pnlPct), 1) + '% — wait for oversold stabilization (RSI <= 45) & strong ROE confirmation near ₹' + trailingFloorPx + ' before deploying capital.' + techSuffix;
+      }
+      // RULE 8C: FAIR VALUE CONSOLIDATION
       else {
         recommendation = '⚪ HOLD / ACCUMULATE ON DIP';
-        advicePlan = 'Stock is consolidating near fair value. Fundamentals solid. No immediate capital adjustment required.';
+        advicePlan = 'Consolidating near fair value. Next accumulation dip near ₹' + trancheTriggerPx + '; trend support floor ₹' + trailingFloorPx + '.' + techSuffix;
       }
 
       r[0] = sym;
@@ -2754,10 +2912,12 @@ function evaluateLtPortfolio() {
     if (pnlPctVal > 0) pnlCell.setFontColor('#0B8043').setFontWeight('bold');
     else if (pnlPctVal < 0) pnlCell.setFontColor('#C5221F').setFontWeight('bold');
 
-    if (recVal.indexOf('AVERAGE DOWN') >= 0 || recVal.indexOf('ACCUMULATE') >= 0) {
+    if (recVal.indexOf('AVERAGE DOWN') >= 0 || recVal.indexOf('DEEP ACCUMULATE') >= 0) {
       recCell.setBackground('#E8F5E9').setFontColor('#1B5E20');
     } else if (recVal.indexOf('EXIT') >= 0 || recVal.indexOf('RED FLAG') >= 0) {
       recCell.setBackground('#FFEBEE').setFontColor('#B71C1C');
+    } else if (recVal.indexOf('STAGE-4') >= 0 || recVal.indexOf('REBALANCE') >= 0 || recVal.indexOf('REDUCE') >= 0) {
+      recCell.setBackground('#FFF3E0').setFontColor('#E65100');
     } else if (recVal.indexOf('TRIM') >= 0) {
       recCell.setBackground('#FFF8E1').setFontColor('#F57F17');
     } else if (recVal.indexOf('STRONG HOLD') >= 0) {
@@ -2780,6 +2940,7 @@ function evaluateLtPortfolio() {
   // Calculate Institutional Portfolio Health Score (0-100)
   const weightedRoe = totalInvested > 0 ? (weightedRoeSum / totalInvested) : 0;
   const weightedDe = totalInvested > 0 ? (weightedDeSum / totalInvested) : 0;
+  const avgConviction = totalInvested > 0 ? round_(weightedConvictionSum / totalInvested, 1) : 60;
   const above200SmaPct = validEntries.length > 0 ? ((above200SmaCount / validEntries.length) * 100) : 0;
 
   let healthScore = 55;
@@ -2819,10 +2980,10 @@ function evaluateLtPortfolio() {
   // Render Executive Row 3 KPI Deck
   const kpiText = '💰 Invested: ₹' + Math.round(totalInvested).toLocaleString('en-IN') + ' | Current Value: ₹' + Math.round(totalCurrentVal).toLocaleString('en-IN') +
     ' | Net P&L: ' + (netPnl >= 0 ? '+' : '') + '₹' + Math.round(netPnl).toLocaleString('en-IN') + ' (' + round_(netPnlPct, 2) + '%)' +
-    '  ||  🏥 Health: ' + healthScore + '/100 (' + healthGrade + ')' +
+    '  ||  🏥 Health: ' + healthScore + '/100 | Conv: ' + avgConviction + '/100 (' + healthGrade + ')' +
     '  ||  🌐 Sector: ' + sectorRiskText +
     '  ||  ⚡ Action Cash: Deploy Tranche ₹' + Math.round(totalDeployCash).toLocaleString('en-IN') +
-    (totalHarvestCash > 0 ? ' | Trim Profit ₹' + Math.round(totalHarvestCash).toLocaleString('en-IN') : '') +
+    (totalHarvestCash > 0 ? ' | Trim/Rebalance ₹' + Math.round(totalHarvestCash).toLocaleString('en-IN') : '') +
     (totalSalvageCash > 0 ? ' | Salvage ₹' + Math.round(totalSalvageCash).toLocaleString('en-IN') : '');
 
   sh.getRange('A3:AA3').merge()
@@ -2833,7 +2994,93 @@ function evaluateLtPortfolio() {
     .setFontColor(healthScore >= 75 ? (netPnl >= 0 ? '#1B5E20' : '#856404') : '#B71C1C')
     .setHorizontalAlignment('center');
 
-  notifyUser_('Portfolio Audited! Health Score: ' + healthScore + '/100 | Net P&L: ' + (netPnl >= 0 ? '+' : '') + '₹' + Math.round(netPnl).toLocaleString('en-IN') + ' (' + round_(netPnlPct, 1) + '%)', 'Portfolio Audit Complete');
+  dispatchPortfolioAuditDigest_({
+    holdingsCount: validEntries.length,
+    totalInvested: totalInvested,
+    totalCurrentVal: totalCurrentVal,
+    netPnl: netPnl,
+    netPnlPct: netPnlPct,
+    healthScore: healthScore,
+    avgConviction: avgConviction,
+    sectorRiskText: sectorRiskText,
+    totalDeployCash: totalDeployCash,
+    totalHarvestCash: totalHarvestCash,
+    totalSalvageCash: totalSalvageCash,
+    actionAlerts: actionAlerts
+  });
+
+  notifyUser_('Portfolio Audited! Health Score: ' + healthScore + '/100 | Conv: ' + avgConviction + '/100 | Net P&L: ' + (netPnl >= 0 ? '+' : '') + '₹' + Math.round(netPnl).toLocaleString('en-IN') + ' (' + round_(netPnlPct, 1) + '%)', 'Portfolio Audit Complete');
+}
+
+function extractAlignedOhlc_(res) {
+  const q = (res && res.indicators && res.indicators.quote && res.indicators.quote[0]) ? res.indicators.quote[0] : {};
+  const rawC = q.close || [];
+  const rawH = q.high || [];
+  const rawL = q.low || [];
+  const closes = [];
+  const highs = [];
+  const lows = [];
+  for (let i = 0; i < rawC.length; i++) {
+    const c = Number(rawC[i]);
+    if (!isFinite(c) || c <= 0) continue;
+    const h = Number(rawH[i]);
+    const l = Number(rawL[i]);
+    closes.push(c);
+    highs.push(isFinite(h) && h > 0 ? h : c);
+    lows.push(isFinite(l) && l > 0 ? l : c);
+  }
+  return { closes: closes, highs: highs, lows: lows };
+}
+
+function computeBenchmarkReturns_(benchResp) {
+  const out = { ret1M: null, ret3M: null };
+  try {
+    if (!benchResp || benchResp.getResponseCode() !== 200) return out;
+    const json = JSON.parse(benchResp.getContentText());
+    if (!json.chart || !json.chart.result || !json.chart.result[0]) return out;
+    const closes = extractAlignedOhlc_(json.chart.result[0]).closes;
+    if (closes.length >= 22) out.ret1M = pct_(closes[closes.length - 1], closes[closes.length - 22]);
+    if (closes.length >= 64) out.ret3M = pct_(closes[closes.length - 1], closes[closes.length - 64]);
+  } catch(e) {}
+  return out;
+}
+
+function computeHoldingConviction_(m) {
+  let score = 50;
+  const f = m.fund || {};
+  if (f.isHighDebt || f.isLossMaking) score -= 30;
+  else if (m.isBluechip || String(f.grade || '').indexOf('A') === 0) score += 18;
+  if (f.roe >= 15) score += 10;
+  else if (f.roe > 0 && f.roe < 8) score -= 8;
+  if (f.debtToEquity <= 0.6) score += 8;
+  if (m.sma200 > 0 && m.cmp > m.sma200 && m.cmp > m.sma50) score += 12;
+  else if (m.sma200 > 0 && m.cmp < m.sma200 * 0.92) score -= 12;
+  if (m.rs3M > 3) score += 8;
+  else if (m.rs3M < -10) score -= 8;
+  if ((f.promoterHolding || 0) + (f.instHolding || 0) >= 50) score += 6;
+  return round_(clamp_(score, 5, 100), 0);
+}
+
+function dispatchPortfolioAuditDigest_(s) {
+  try {
+    const netSign = s.netPnl >= 0 ? '+' : '';
+    const actionsBlock = s.actionAlerts.length
+      ? ('🎯 <b>Next Moves (' + s.actionAlerts.length + '):</b>\n' + s.actionAlerts.slice(0, 8).join('\n'))
+      : '✅ <b>Next Moves:</b> All positions aligned — hold core compounders & trail 200 SMA.';
+    const msg =
+      '🛡️ <b>PORTFOLIO ADVISORY DIGEST</b> 🛡️\n' +
+      '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+      '📦 <b>Holdings:</b> ' + s.holdingsCount + ' | 🏥 <b>Health:</b> ' + s.healthScore + '/100 | <b>Conv:</b> ' + s.avgConviction + '/100\n' +
+      '💰 <b>Value:</b> ₹' + Math.round(s.totalCurrentVal).toLocaleString('en-IN') + ' (Cost ₹' + Math.round(s.totalInvested).toLocaleString('en-IN') + ')\n' +
+      '📈 <b>Net P&L:</b> ' + netSign + '₹' + Math.round(s.netPnl).toLocaleString('en-IN') + ' (' + round_(s.netPnlPct, 2) + '%)\n' +
+      '🌐 <b>Sector:</b> ' + s.sectorRiskText + '\n' +
+      '⚡ <b>Capital Plan:</b> Deploy ₹' + Math.round(s.totalDeployCash).toLocaleString('en-IN') +
+      (s.totalHarvestCash > 0 ? ' | Harvest ₹' + Math.round(s.totalHarvestCash).toLocaleString('en-IN') : '') +
+      (s.totalSalvageCash > 0 ? ' | Salvage ₹' + Math.round(s.totalSalvageCash).toLocaleString('en-IN') : '') + '\n' +
+      '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+      actionsBlock;
+    sendTelegramAlert_(msg);
+  } catch(e) {}
 }
 
 
@@ -7835,9 +8082,9 @@ function monitorPortfolioSentinel_() {
   const sp = PropertiesService.getScriptProperties();
   const crashThreshold = Number(getSetting_('PORTFOLIO_CRASH_ALERT_PCT', -3.0));
 
-  // Fetch live price for held stocks
+  // Fetch 1Y daily bars for live price + genuine 200 SMA structural breach detection
   const requests = holdings.map(h => ({
-    url: CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(h.symbol, 'NSE')) + '?interval=1d&range=5d',
+    url: CFG.YAHOO_BASE + encodeURIComponent(defaultYahooTicker_(h.symbol, 'NSE')) + '?interval=1d&range=1y',
     muteHttpExceptions: true,
     headers: { 'User-Agent': 'Mozilla/5.0' }
   }));
@@ -7858,8 +8105,7 @@ function monitorPortfolioSentinel_() {
       const json = JSON.parse(resp.getContentText());
       if (!json.chart || !json.chart.result || !json.chart.result[0]) return;
       const res = json.chart.result[0];
-      const q = res.indicators.quote[0];
-      const closes = (q.close || []).filter(v => isFinite(v) && v > 0);
+      const closes = extractAlignedOhlc_(res).closes;
       if (closes.length < 2) return;
 
       const last = closes.length - 1;
@@ -7869,6 +8115,8 @@ function monitorPortfolioSentinel_() {
       const pnlPct = round_(((cmp - h.buyPrice) / h.buyPrice) * 100, 2);
       const currentVal = Math.round(cmp * h.qty);
       const pnlAmt = currentVal - Math.round(h.invested);
+      const sma200 = closes.length >= 100 ? sma_(closes, 200) : 0;
+      const dist200Pct = sma200 > 0 ? round_(pct_(cmp, sma200), 2) : 0;
 
       // 1. Sudden Crash / Bad News Alert
       if (dayChangePct <= crashThreshold) {
@@ -7880,7 +8128,7 @@ function monitorPortfolioSentinel_() {
             '⚠️ <b>Holding:</b> #' + h.symbol + '\n' +
             '📉 <b>Today\'s Sudden Drop:</b> ' + dayChangePct + '% (CMP: ₹' + round_(cmp, 2) + ')\n' +
             '📦 <b>Position:</b> ' + h.qty + ' shares (Invested: ₹' + Math.round(h.invested).toLocaleString('en-IN') + ')\n' +
-            '📊 <b>Total P&L:</b> ' + pnlPct + '% (₹' + pnlAmt.toLocaleString('en-IN') + ')\n' +
+            '📊 <b>Total P&L:</b> ' + pnlPct + '% (₹' + pnlAmt.toLocaleString('en-IN') + ')' + (sma200 > 0 ? (' | <b>vs 200 SMA:</b> ' + dist200Pct + '%') : '') + '\n' +
             '🛡️ <b>Advisory:</b> Sudden selling pressure detected. Verify stop-loss support or prepare disciplined Tranche capital.\n' +
             '⏰ <b>Time:</b> ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm') + ' IST\n' +
             '━━━━━━━━━━━━━━━━━━━━━━━━━';
@@ -7897,7 +8145,7 @@ function monitorPortfolioSentinel_() {
             '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
             '🔥 <b>Holding:</b> #' + h.symbol + '\n' +
             '📈 <b>Today\'s Gain:</b> +' + dayChangePct + '% (CMP: ₹' + round_(cmp, 2) + ')\n' +
-            '📊 <b>Total P&L:</b> +' + pnlPct + '% (₹' + pnlAmt.toLocaleString('en-IN') + ')\n' +
+            '📊 <b>Total P&L:</b> +' + pnlPct + '% (₹' + pnlAmt.toLocaleString('en-IN') + ')' + (sma200 > 0 ? (' | <b>vs 200 SMA:</b> ' + dist200Pct + '%') : '') + '\n' +
             '💡 <b>Advisory:</b> Bullish expansion underway. Let profitable runners compound.\n' +
             '⏰ <b>Time:</b> ' + Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm') + ' IST\n' +
             '━━━━━━━━━━━━━━━━━━━━━━━━━';
@@ -7905,7 +8153,23 @@ function monitorPortfolioSentinel_() {
         }
       }
 
-      // 3. Upcoming Quarterly Results Warning
+      // 3. Structural 200 SMA Breakdown Alert (fresh cross below or >1.5% breakdown)
+      if (sma200 > 0 && ((prevClose >= sma200 && cmp < sma200) || cmp < sma200 * 0.985)) {
+        const smaKey = 'PORT_SMA200_' + todayStr + '_' + h.symbol;
+        if (!sp.getProperty(smaKey)) {
+          const smaMsg =
+            '📉 <b>PORTFOLIO STRUCTURAL ALERT: 200 SMA BREAK</b> 📉\n' +
+            '━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+            '⚠️ <b>Holding:</b> #' + h.symbol + ' | CMP: ₹' + round_(cmp, 2) + '\n' +
+            '📐 <b>200 SMA:</b> ₹' + round_(sma200, 2) + ' (' + dist200Pct + '%)\n' +
+            '📊 <b>Total P&L:</b> ' + (pnlPct >= 0 ? '+' : '') + pnlPct + '% (₹' + pnlAmt.toLocaleString('en-IN') + ')\n' +
+            '🛡️ <b>Advisory:</b> Long-term trend support breached. Re-run <b>Evaluate My Portfolio</b> to verify fundamentals vs Stage-4 risk.\n' +
+            '━━━━━━━━━━━━━━━━━━━━━━━━━';
+          if (sendTelegramAlert_(smaMsg)) sp.setProperty(smaKey, 'SENT');
+        }
+      }
+
+      // 4. Upcoming Quarterly Results Warning
       if (earningsMap[h.symbol]) {
         const earnKey = 'PORT_EARN_' + todayStr + '_' + h.symbol;
         if (!sp.getProperty(earnKey)) {
