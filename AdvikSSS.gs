@@ -7696,6 +7696,7 @@ function executeSwingFreshReset_(notify) {
 
   setupDashboardLayout_();
   try { refreshPerformanceDashboard(); } catch(e) {}
+  const scheduledMon = scheduleOneTimeMondaySwingStart_();
 
   try {
     sendTelegramAlert_(
@@ -7705,16 +7706,87 @@ function executeSwingFreshReset_(notify) {
       '💰 <b>Swing Pool:</b> ₹50,000 (100% Free Cash)\n' +
       '📦 <b>Slots:</b> 0 / 4 Available (Max ₹12,500/stock)\n' +
       '🛡️ <b>Risk Cap:</b> ₹750/trade (1.5%) | ₹3,000 Max Open (6%)\n' +
+      (scheduledMon ? ('⏰ <b>Auto-Run:</b> One-time scan armed for <b>' + scheduledMon + '</b> (self-deletes after running once)\n') : '') +
       '━━━━━━━━━━━━━━━━━━━━━━━━━'
     );
   } catch(e) {}
 
   if (notify) {
     notifyUser_(
-      'All old Swing trades & backtest cleared! Pool reset to ₹50,000 (0/4 slots, ₹50,000 free cash). Run "▶️ Run Daily Swing Scan" on Monday for fresh ₹50K-sized picks.',
+      'All old Swing trades & backtest cleared! Pool reset to ₹50,000 (0/4 slots).' +
+      (scheduledMon ? (' One-time scan armed for ' + scheduledMon + ' — runs ONCE on upcoming Monday only, then self-deletes.') : ''),
       'Swing Fresh Reset Complete'
     );
   }
+}
+
+function scheduleOneTimeMondaySwingStart_() {
+  try {
+    ScriptApp.getProjectTriggers().forEach(t => {
+      if (t.getHandlerFunction() === 'runOneTimeMondaySwingStart_') {
+        ScriptApp.deleteTrigger(t);
+      }
+    });
+
+    const now = new Date();
+    const istDay = Number(Utilities.formatDate(now, CFG.TZ, 'u')); // 1=Mon..7=Sun
+    const istHHMM = Utilities.formatDate(now, CFG.TZ, 'HH:mm');
+    const sp = PropertiesService.getScriptProperties();
+
+    let daysAhead = (8 - istDay) % 7;
+    let runAt;
+    let targetYmd;
+
+    if (istDay === 1 && istHHMM >= '08:45') {
+      targetYmd = Utilities.formatDate(now, CFG.TZ, 'yyyy-MM-dd');
+      runAt = new Date(now.getTime() + 60 * 1000);
+    } else {
+      const targetDayObj = new Date(now.getTime() + daysAhead * 86400000);
+      targetYmd = Utilities.formatDate(targetDayObj, CFG.TZ, 'yyyy-MM-dd');
+      runAt = new Date(targetYmd + 'T08:45:00+05:30');
+    }
+
+    sp.setProperty('ONE_TIME_MONDAY_SWING_TARGET', targetYmd);
+    sp.deleteProperty('ONE_TIME_MONDAY_SWING_DONE');
+
+    ScriptApp.newTrigger('runOneTimeMondaySwingStart_')
+      .timeBased()
+      .at(runAt)
+      .create();
+
+    return Utilities.formatDate(runAt, CFG.TZ, 'EEE dd-MMM-yyyy HH:mm') + ' IST';
+  } catch(e) {
+    log_('WARN', 'scheduleOneTimeMondaySwingStart_', e.message);
+    return '';
+  }
+}
+
+function runOneTimeMondaySwingStart_() {
+  try {
+    ScriptApp.getProjectTriggers().forEach(t => {
+      if (t.getHandlerFunction() === 'runOneTimeMondaySwingStart_') {
+        ScriptApp.deleteTrigger(t);
+      }
+    });
+  } catch(e) {}
+
+  const sp = PropertiesService.getScriptProperties();
+  const todayYmd = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const expectedYmd = sp.getProperty('ONE_TIME_MONDAY_SWING_TARGET') || '';
+  const alreadyDoneYmd = sp.getProperty('ONE_TIME_MONDAY_SWING_DONE') || '';
+
+  if ((expectedYmd && todayYmd !== expectedYmd) || alreadyDoneYmd === todayYmd) {
+    sp.deleteProperty('ONE_TIME_MONDAY_SWING_TARGET');
+    return;
+  }
+
+  sp.setProperty('ONE_TIME_MONDAY_SWING_DONE', todayYmd);
+  sp.deleteProperty('ONE_TIME_MONDAY_SWING_TARGET');
+
+  runTriggerWithTelegramLifecycle_('runOneTimeMondaySwingStart_', 'One-Time Upcoming Monday ₹50K Fresh Swing Start', () => {
+    startDailyScan();
+    return 'Upcoming Monday ₹50K Swing scan started once; trigger permanently removed.';
+  }, { usesOwnScanLock: true, setsScanTriggerMeta: true, deferFinishIfScanning: true });
 }
 
 
