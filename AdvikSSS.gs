@@ -57,8 +57,8 @@ const CFG = {
   MIN_AVG_TURNOVER_LT: 50000000,      // ₹5 Crore minimum for long-term institutional qualification
   MIN_AVG_TURNOVER_INTRADAY: 50000000,// ₹5 Crore minimum for liquid intraday trading
   MAX_INTRADAY_STOCKS: 15,            // Top 15 highest-probability intraday setups
-  INTRADAY_MAX_PRICE: 2500,           // Sweet-spot ₹80–₹2,500 liquid stocks for ₹20K budget
-  INTRADAY_MIN_PRICE: 80,
+  INTRADAY_MAX_PRICE: 2500,           // Sweet-spot ₹60–₹2,500 liquid stocks for ₹20K budget
+  INTRADAY_MIN_PRICE: 60,
   MIN_RR: 2.0,
   MIN_INTRADAY_RR: 1.4,
   TELEGRAM_BOT_TOKEN: '9215795705:AAEEdQeTwf3mx_qinbP_osnnTUheROotDJA',
@@ -693,7 +693,7 @@ function setupIntradayDashboardLayout_() {
   sh.getRange('E2').setValue('Intraday Pool:').setFontWeight('bold');
   sh.getRange('F2').setValue('₹' + intraCapBanner.toLocaleString('en-IN') + ' (Risk ₹' + riskAmtBanner + '/tr)').setFontWeight('bold').setFontColor('#0D47A1');
   sh.getRange('G2').setValue('Money Rules:').setFontWeight('bold');
-  sh.getRange('H2:W2').merge().setValue('09:30–14:15 Window | Nifty Shock Shield | Score >= 85 & Vol >= 1.85x | Max ₹' + Math.round(intraCapBanner * 0.45).toLocaleString('en-IN') + ' Margin/Trade (5x MIS) | Daily Stop Loss Cap: ₹' + maxDailyLossBanner + ' (Max 2 Losses / 3 Trades Day).')
+  sh.getRange('H2:W2').merge().setValue('09:30–14:15 Window | Nifty Shock Shield | Score >= 85 & Vol >= 1.75x | Max ₹' + Math.round(intraCapBanner * 0.45).toLocaleString('en-IN') + ' Margin/Trade (5x MIS) | Daily Stop Loss Cap: ₹' + maxDailyLossBanner + ' (Max 2 Losses / 3 Trades Day).')
     .setFontColor('#37474F').setFontStyle('italic');
 
   const todayFound = getTodayIntradayFound_();
@@ -770,14 +770,15 @@ function startIntradayScan(isManual = false) {
     } else {
       notifyUser_('Scanning liquid leaders for 100% Confirmed Institutional Intraday Setups (09:30 - 14:30 IST)...', 'Intraday Scan');
     }
-    // Pure Criteria-Based Dynamic Intraday Watchlist (NO hardcoded list, NO fixed stock count!):
-    // Built nightly at 08:15 PM IST (and after 05:50 PM 500-stock scan) strictly from stocks passing
-    // intraday liquidity, volatility (ATR%), and active catalyst criteria.
-    // Could be 5 stocks on a quiet day or 50+ stocks on a high-momentum day!
+    // Pure Criteria-Based Dynamic Intraday Watchlist + Morning Opening-Drive Gap Expansion:
+    // Rebuilds cleanly if missing, stale (> 1 day old), or thin (< 15 stocks), and merges live morning shock/gap movers.
     let watchlistRes = getDynamicIntradayWatchlist_();
-    if (!watchlistRes || !watchlistRes.stocks || !watchlistRes.stocks.length) {
+    const wlDate = (watchlistRes && watchlistRes.meta && watchlistRes.meta.dateStr) ? String(watchlistRes.meta.dateStr) : '';
+    const isWlFresh = Boolean(watchlistRes && watchlistRes.stocks && watchlistRes.stocks.length >= 15 && isRecentTradingWatchlistDate_(wlDate, todaySessionStr));
+    if (!isWlFresh) {
       watchlistRes = buildDynamicIntradayWatchlist(true);
     }
+    watchlistRes = mergeMorningGapMoversIntoWatchlist_(watchlistRes, todaySessionStr);
     const candidatePool = watchlistRes.stocks || [];
     const watchlistMeta = watchlistRes.meta || { count: candidatePool.length, filteredAt: 'Auto' };
 
@@ -1159,49 +1160,52 @@ function startIntradayScan(isManual = false) {
               signal = '⚪ AVOID (LATE SESSION)';
               advisory = 'ZERO-NOISE REJECTED: Entry after 02:15 PM leaves insufficient runway before 03:15 PM MIS square-off.';
             } else if (side === 'BUY') {
-              const isExtremeAlpha = (dayChangePct >= 1.5) && (recentVolRatio >= 3.00) && (score >= 95);
+              const isHighVolDrive = (recentVolRatio >= 2.20);
+              const maxDayChgBuy = isHighVolDrive ? 5.5 : 4.2;
+              const maxVwapDistBuy = isHighVolDrive ? 1.85 : 1.40;
+              const isStrongAlphaNeutral = !niftyStatus.isBearish && !niftyStatus.isShockDrop && (dayChangePct >= 1.0) && (recentVolRatio >= 2.00) && (score >= 85);
               if (niftyStatus.isShockDrop || niftyStatus.isBearish) {
                 signal = '🔴 AVOID (MARKET FALL SHIELD)';
                 advisory = 'CAPITAL SHIELD ACTIVE: Nifty flash-drop/bearish pressure (' + niftyStatus.label + '); long trades suspended to protect capital.';
-              } else if (niftyStatus.isChoppy && recentVolRatio < 2.75) {
+              } else if (niftyStatus.isChoppy && recentVolRatio < 2.25) {
                 signal = '⚪ AVOID (CHOPPY NIFTY)';
-                advisory = 'CAPITAL SHIELD ACTIVE: Sideways Nifty chop requires >= 2.75x institutional volume surge.';
+                advisory = 'CAPITAL SHIELD ACTIVE: Sideways Nifty chop requires >= 2.25x institutional volume surge.';
               } else if (riskPct < 0.80 || riskPct > 1.85) {
                 signal = '⚪ AVOID (NOISY SL)';
                 advisory = 'ZERO-NOISE REJECTED: Stop loss (' + round_(riskPct, 2) + '%) outside strict 0.80%–1.85% noise-safe intraday band.';
-              } else if (isEarlyFakeoutWindow && (riskPct < 0.85 || recentVolRatio < 2.00)) {
+              } else if (isEarlyFakeoutWindow && (riskPct < 0.85 || recentVolRatio < 1.90)) {
                 signal = '⚪ AVOID (OPENING WICK TRAP)';
-                advisory = 'ZERO-NOISE REJECTED: Pre-10:00 AM entries require SL >= 0.85% & Volume >= 2.0x to avoid morning liquidity sweeps.';
-              } else if (gapPct > 2.5 || dayChangePct > 3.5) {
+                advisory = 'ZERO-NOISE REJECTED: Pre-10:00 AM entries require SL >= 0.85% & Volume >= 1.9x to avoid morning liquidity sweeps.';
+              } else if (gapPct > 3.2 || dayChangePct > maxDayChgBuy) {
                 signal = '🟡 AVOID (EXTENDED / GAP)';
                 advisory = 'ZERO-NOISE REJECTED: Stock already extended (Day ' + round_(dayChangePct, 1) + '% / Gap ' + gapPct + '%); high pullback risk.';
               } else if (pdc > 0 && cmp < pdc * 0.998) {
                 signal = '⚪ AVOID (RED VS YESTERDAY)';
                 advisory = 'ZERO-NOISE REJECTED: Trading below Prior Day Close (₹' + pdc + '); weak higher-timeframe backing.';
-              } else if (isInsideWideCpr) {
+              } else if (isInsideWideCpr && recentVolRatio < 2.25) {
                 signal = '⚪ AVOID (CPR CHOP ZONE)';
-                advisory = 'ZERO-NOISE REJECTED: Price trapped inside wide CPR sideways chop zone.';
-              } else if (isBullTrapWick || upperWickPct > 25.0 || closingRangePct < 70.0 || bodyPct < 45.0) {
+                advisory = 'ZERO-NOISE REJECTED: Price trapped inside wide CPR sideways chop zone without >= 2.25x thrust.';
+              } else if (isBullTrapWick || upperWickPct > 28.0 || closingRangePct < 68.0 || bodyPct < 45.0) {
                 signal = '🔴 AVOID (WICK/DOJI TRAP)';
                 advisory = 'ZERO-NOISE REJECTED: Weak candle body (' + bodyPct + '%) or upper wick rejection (' + upperWickPct + '%).';
-              } else if (distFromVwapPct > 1.25) {
+              } else if (distFromVwapPct > maxVwapDistBuy) {
                 signal = '🟡 AVOID (EXTENDED)';
                 advisory = 'ZERO-NOISE REJECTED: Overextended +' + distFromVwapPct + '% above VWAP (mean-reversion SL risk).';
-              } else if (cmp < ema9_5m || ema9_5m < vwap * 0.999 || rsi5m < 54 || rsi5m > 74) {
+              } else if (cmp < ema9_5m || ema9_5m < vwap * 0.9985 || rsi5m < 53 || rsi5m > 76) {
                 signal = '⚪ AVOID (WEAK 5M TREND)';
-                advisory = 'ZERO-NOISE REJECTED: 5M EMA9/price misaligned below VWAP or 5M RSI (' + round_(rsi5m, 1) + ') outside 54–74.';
-              } else if (buyVolPct < 56.0) {
+                advisory = 'ZERO-NOISE REJECTED: 5M EMA9/price misaligned below VWAP or 5M RSI (' + round_(rsi5m, 1) + ') outside 53–76.';
+              } else if (buyVolPct < 55.0) {
                 signal = '⚪ AVOID (WEAK ORDER FLOW)';
-                advisory = 'ZERO-NOISE REJECTED: Cumulative Buy Volume Delta (' + buyVolPct + '%) < 56% buyer dominance.';
-              } else if (!niftyStatus.isBullish && !isExtremeAlpha) {
+                advisory = 'ZERO-NOISE REJECTED: Cumulative Buy Volume Delta (' + buyVolPct + '%) < 55% buyer dominance.';
+              } else if (!niftyStatus.isBullish && !isStrongAlphaNeutral) {
                 signal = '⚪ AVOID (NO NIFTY TAILWIND)';
-                advisory = 'ZERO-NOISE BLOCKED: Nifty not in confirmed Bullish Tailwind (' + niftyStatus.label + '); choppy-market long whipsaw blocked.';
-              } else if (recentVolRatio < 1.85) {
+                advisory = 'ZERO-NOISE BLOCKED: Nifty not Bullish (' + niftyStatus.label + '); requires >= +1% move & >= 2.0x vol.';
+              } else if (recentVolRatio < 1.75) {
                 signal = '⚪ AVOID (LOW VOLUME)';
-                advisory = 'ZERO-NOISE REJECTED: Breakout volume (' + recentVolRatio + 'x) below strict 1.85x institutional threshold.';
-              } else if (isMidDayChop && (score < 90 || recentVolRatio < 2.50 || Math.abs(dayChangePct) < 0.8)) {
+                advisory = 'ZERO-NOISE REJECTED: Breakout volume (' + recentVolRatio + 'x) below strict 1.75x institutional threshold.';
+              } else if (isMidDayChop && (score < 88 || recentVolRatio < 2.25 || Math.abs(dayChangePct) < 0.7)) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
-                advisory = 'ZERO-NOISE BLOCKED: Mid-day window (11:30–13:15) requires score >= 90, >= 0.8% trend move & 2.5x Vol.';
+                advisory = 'ZERO-NOISE BLOCKED: Mid-day window (11:30–13:15) requires score >= 88, >= 0.7% trend move & 2.25x Vol.';
               } else if (score >= (dynRiskProf.minScore || 85)) {
                 signal = '🟢 STRONG BUY (INST.)';
                 advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Delta ' + buyVolPct + '% | ' + dynRiskProf.mode + ']';
@@ -1210,46 +1214,50 @@ function startIntradayScan(isManual = false) {
                 advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict ' + (dynRiskProf.minScore || 85) + ' dynamic hurdle (' + dynRiskProf.mode + ').';
               }
             } else { // SHORT SIGNALS
-              const isExtremeDump = (dayChangePct <= -1.5) && (recentVolRatio >= 3.00) && (score >= 95);
-              if (niftyStatus.isChoppy && recentVolRatio < 2.75) {
+              const isHighVolDump = (recentVolRatio >= 2.20);
+              const maxDayDropSell = isHighVolDump ? -5.5 : -4.2;
+              const maxVwapDistSell = isHighVolDump ? -1.85 : -1.40;
+              const isNeutralHeadwindDump = !niftyStatus.isBullish && (dayChangePct <= -1.0) && (recentVolRatio >= 2.00) && (score >= 84);
+              const isContraCrashDump = niftyStatus.isBullish && (dayChangePct <= -2.0) && (recentVolRatio >= 2.75) && (score >= 76);
+              if (niftyStatus.isChoppy && recentVolRatio < 2.25) {
                 signal = '⚪ AVOID (CHOPPY NIFTY)';
-                advisory = 'CAPITAL SHIELD ACTIVE: Sideways Nifty chop requires >= 2.75x institutional selling surge.';
+                advisory = 'CAPITAL SHIELD ACTIVE: Sideways Nifty chop requires >= 2.25x institutional selling surge.';
               } else if (riskPct < 0.80 || riskPct > 1.85) {
                 signal = '⚪ AVOID (NOISY SL)';
                 advisory = 'ZERO-NOISE REJECTED: Stop loss (' + round_(riskPct, 2) + '%) outside strict 0.80%–1.85% noise-safe intraday band.';
-              } else if (isEarlyFakeoutWindow && (riskPct < 0.85 || recentVolRatio < 2.00)) {
+              } else if (isEarlyFakeoutWindow && (riskPct < 0.85 || recentVolRatio < 1.90)) {
                 signal = '⚪ AVOID (OPENING WICK TRAP)';
-                advisory = 'ZERO-NOISE REJECTED: Pre-10:00 AM shorts require SL >= 0.85% & Volume >= 2.0x to avoid morning whipsaws.';
-              } else if (gapPct < -2.5 || dayChangePct < -3.5) {
+                advisory = 'ZERO-NOISE REJECTED: Pre-10:00 AM shorts require SL >= 0.85% & Volume >= 1.9x to avoid morning whipsaws.';
+              } else if (gapPct < -3.2 || dayChangePct < maxDayDropSell) {
                 signal = '🟡 AVOID (EXTENDED / GAP)';
                 advisory = 'ZERO-NOISE REJECTED: Stock already dumped (Day ' + round_(dayChangePct, 1) + '% / Gap ' + gapPct + '%); snapback risk.';
               } else if (pdc > 0 && cmp > pdc * 1.002) {
                 signal = '⚪ AVOID (GREEN VS YESTERDAY)';
                 advisory = 'ZERO-NOISE REJECTED: Trading above Prior Day Close (₹' + pdc + '); shorting strong green stocks blocked.';
-              } else if (isInsideWideCpr) {
+              } else if (isInsideWideCpr && recentVolRatio < 2.25) {
                 signal = '⚪ AVOID (CPR CHOP ZONE)';
-                advisory = 'ZERO-NOISE REJECTED: Price trapped inside wide CPR sideways chop zone.';
-              } else if (isBearTrapWick || lowerWickPct > 25.0 || closingRangePct > 30.0 || bodyPct < 45.0) {
+                advisory = 'ZERO-NOISE REJECTED: Price trapped inside wide CPR sideways chop zone without >= 2.25x selling thrust.';
+              } else if (isBearTrapWick || lowerWickPct > 28.0 || closingRangePct > 32.0 || bodyPct < 45.0) {
                 signal = '🔴 AVOID (BEAR/DOJI TRAP)';
                 advisory = 'ZERO-NOISE REJECTED: Weak candle body (' + bodyPct + '%) or lower wick bounce (' + lowerWickPct + '%).';
-              } else if (distFromVwapPct < -1.25) {
+              } else if (distFromVwapPct < maxVwapDistSell) {
                 signal = '🟡 AVOID (EXTENDED)';
                 advisory = 'ZERO-NOISE REJECTED: Overextended -' + Math.abs(distFromVwapPct) + '% below VWAP (snapback SL risk).';
-              } else if (cmp > ema9_5m || ema9_5m > vwap * 1.001 || rsi5m > 46 || rsi5m < 26) {
+              } else if (cmp > ema9_5m || ema9_5m > vwap * 1.0015 || rsi5m > 47 || rsi5m < 24) {
                 signal = '⚪ AVOID (WEAK 5M TREND)';
-                advisory = 'ZERO-NOISE REJECTED: 5M EMA9/price above VWAP or 5M RSI (' + round_(rsi5m, 1) + ') outside 26–46 short momentum zone.';
-              } else if (buyVolPct > 44.0) {
+                advisory = 'ZERO-NOISE REJECTED: 5M EMA9/price above VWAP or 5M RSI (' + round_(rsi5m, 1) + ') outside 24–47 short momentum zone.';
+              } else if (buyVolPct > 45.0) {
                 signal = '⚪ AVOID (BUYER ABSORPTION)';
-                advisory = 'ZERO-NOISE REJECTED: Buy Volume Delta (' + buyVolPct + '%) > 44%; sellers lack full control.';
-              } else if (!niftyStatus.isBearish && !isExtremeDump) {
+                advisory = 'ZERO-NOISE REJECTED: Buy Volume Delta (' + buyVolPct + '%) > 45%; sellers lack full control.';
+              } else if (!niftyStatus.isBearish && !isNeutralHeadwindDump && !isContraCrashDump) {
                 signal = '⚪ AVOID (NO NIFTY HEADWIND)';
-                advisory = 'ZERO-NOISE BLOCKED: Nifty not in confirmed Bearish Headwind (' + niftyStatus.label + '); choppy-market short whipsaw blocked.';
-              } else if (recentVolRatio < 1.85) {
+                advisory = 'ZERO-NOISE BLOCKED: Nifty not Bearish (' + niftyStatus.label + '); requires >= 2.0x vol & <= -1% breakdown.';
+              } else if (recentVolRatio < 1.75) {
                 signal = '⚪ AVOID (LOW VOLUME)';
-                advisory = 'ZERO-NOISE REJECTED: Breakdown volume (' + recentVolRatio + 'x) below strict 1.85x institutional threshold.';
-              } else if (isMidDayChop && (score < 90 || recentVolRatio < 2.50 || Math.abs(dayChangePct) < 0.8)) {
+                advisory = 'ZERO-NOISE REJECTED: Breakdown volume (' + recentVolRatio + 'x) below strict 1.75x institutional threshold.';
+              } else if (isMidDayChop && (score < 88 || recentVolRatio < 2.25 || Math.abs(dayChangePct) < 0.7)) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
-                advisory = 'ZERO-NOISE BLOCKED: Mid-day window (11:30–13:15) requires score >= 90, >= 0.8% trend move & 2.5x Vol.';
+                advisory = 'ZERO-NOISE BLOCKED: Mid-day window (11:30–13:15) requires score >= 88, >= 0.7% trend move & 2.25x Vol.';
               } else if (score >= (dynRiskProf.minScore || 85)) {
                 signal = '🔴 STRONG SELL (SHORT)';
                 advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Sell Delta ' + round_(100 - buyVolPct, 1) + '% | ' + dynRiskProf.mode + ']';
@@ -1367,56 +1375,71 @@ function buildDynamicIntradayWatchlist(silent = false) {
   const earningsMap = {};
   try { Object.assign(earningsMap, getUpcomingEarningsMap_()); } catch(e) {}
 
+  let nifty1dRet = 0;
+  try {
+    const nResp = UrlFetchApp.fetch(CFG.YAHOO_BASE + encodeURIComponent('^NSEI') + '?interval=1d&range=1mo', {
+      muteHttpExceptions: true,
+      headers: { 'User-Agent': 'Mozilla/5.0' }
+    });
+    if (nResp && nResp.getResponseCode() === 200) {
+      const nJson = JSON.parse(nResp.getContentText());
+      const nCloses = (((nJson.chart || {}).result || [])[0] || {}).indicators ? (nJson.chart.result[0].indicators.quote[0].close || []).filter(v => isFinite(v) && v > 0) : [];
+      if (nCloses.length >= 2) nifty1dRet = pct_(nCloses[nCloses.length - 1], nCloses[nCloses.length - 2]);
+    }
+  } catch(e) {}
+
   const qualified = [];
   const seen = new Set();
-  const minTurnoverCr = Number(getSetting_('MIN_INTRADAY_TURNOVER_CR', 20));
-  const minTurnover = minTurnoverCr * 10000000; // ₹20 Crore institutional liquidity floor (zero thin-cap noise)
-  const minPrice = Math.max(80, Number(CFG.INTRADAY_MIN_PRICE || 80));
-  const maxPrice = Number(CFG.INTRADAY_MAX_PRICE || 4000);
+  const minTurnoverCr = Number(getSetting_('MIN_INTRADAY_TURNOVER_CR', 8));
+  const minTurnover = minTurnoverCr * 10000000; // ₹8 Crore institutional liquidity floor (captures fast mid-cap runners)
+  const minPrice = Math.max(60, Number(CFG.INTRADAY_MIN_PRICE || 60));
+  const maxPrice = Number(CFG.INTRADAY_MAX_PRICE || 2500);
 
-  const evaluateCandidate = (sym, company, sector, yt, close, turnover, atr, volRatio, ema21, ema44, rsi14, ret5d, high52w, setupType, isTightCompression, isNarrowPredCpr, closePosPct) => {
+  const evaluateCandidate = (sym, company, sector, yt, close, turnover, atr, volRatio, ema21, ema44, rsi14, ret1d, ret5d, high52w, setupType, isTightCompression, isNarrowPredCpr, closePosPct) => {
     if (!sym || seen.has(sym)) return;
     if (DELISTED_TICKERS.indexOf(sym) >= 0 || earningsMap[sym]) return;
     if (!(close >= minPrice && close <= maxPrice)) return;
     if (!(turnover >= minTurnover)) return;
 
     const atrPct = close > 0 ? (atr / close) * 100 : 0;
-    if (atrPct < 1.4 || atrPct > 6.5) return; // Sweet-spot intraday movement range
+    if (atrPct < 1.2 || atrPct > 8.0) return;
 
-    // Anti-Exhaustion & Anti-Dead-Volume Guard
-    if (Math.abs(ret5d) > 18.0) return;
-    if (rsi14 < 28 || rsi14 > 78) return;
+    if (Math.abs(ret5d) > 24.0) return;
+    if (rsi14 < 20 || rsi14 > 82) return;
 
-    const isVolExpansion = (volRatio >= 1.45) && (closePosPct >= 65 || closePosPct <= 35);
-    const isCoiledCompression = (isTightCompression || isNarrowPredCpr) && (volRatio >= 0.80);
-    const isBreakoutProx = (high52w > 0 && close >= high52w * 0.975) && (ema21 > 0 && close > ema21) && (ema44 <= 0 || ema21 >= ema44) && (rsi14 >= 55 && rsi14 <= 75) && (volRatio >= 1.15);
-    const isShortBreak = (ema21 > 0 && close < ema21) && (ema44 <= 0 || close < ema44) && (rsi14 >= 30 && rsi14 <= 42) && (volRatio >= 1.25);
-    const isActiveSetup = Boolean(setupType && setupType !== 'NONE' && setupType !== 'WATCH') && (volRatio >= 1.10);
+    const alpha1d = ret1d - nifty1dRet;
+    const isVolExpansion = (volRatio >= 1.35) && (closePosPct >= 62 || closePosPct <= 38 || Math.abs(ret1d) >= 2.0);
+    const isCoiledCompression = (isTightCompression || isNarrowPredCpr) && (volRatio >= 0.70);
+    const isBreakoutProx = (high52w > 0 && close >= high52w * 0.965) && (ema21 > 0 && close > ema21) && (rsi14 >= 50 && rsi14 <= 80) && (volRatio >= 1.10);
+    const isShortBreak = (ema21 > 0 && close < ema21) && ((ema44 <= 0 || close < ema44) || ret1d <= -1.5) && (rsi14 >= 20 && rsi14 <= 49) && (volRatio >= 1.10);
+    const isRelAlphaMover = (Math.abs(alpha1d) >= 2.0) && (volRatio >= 1.20);
+    const isActiveSetup = Boolean(setupType && setupType !== 'NONE' && setupType !== 'WATCH') && (volRatio >= 1.00);
 
-    if (!(isVolExpansion || isCoiledCompression || isBreakoutProx || isShortBreak || isActiveSetup)) return;
+    if (!(isVolExpansion || isCoiledCompression || isBreakoutProx || isShortBreak || isRelAlphaMover || isActiveSetup)) return;
 
-    // Quantitative Intraday Edge Score (must clear 60+ hurdle for zero-noise quality)
     const turnoverCr = turnover / 10000000;
     let edgeScore = 30;
-    if (isCoiledCompression) edgeScore += 22;
+    if (isCoiledCompression) edgeScore += 20;
     if (isVolExpansion) edgeScore += 20;
     if (isBreakoutProx || isShortBreak) edgeScore += 18;
-    if (isActiveSetup) edgeScore += 10;
-    if (turnoverCr >= 100) edgeScore += 15;
-    else if (turnoverCr >= 40) edgeScore += 10;
+    if (isRelAlphaMover) edgeScore += 14;
+    if (isActiveSetup) edgeScore += 8;
+    if (turnoverCr >= 80) edgeScore += 14;
+    else if (turnoverCr >= 25) edgeScore += 10;
+    else edgeScore += 6;
+    if (atrPct >= 1.6 && atrPct <= 5.0) edgeScore += 10;
     else edgeScore += 5;
-    if (atrPct >= 1.8 && atrPct <= 4.2) edgeScore += 10;
-    else edgeScore += 4;
-    if (volRatio >= 2.0) edgeScore += 8;
+    if (volRatio >= 1.8) edgeScore += 8;
 
-    if (edgeScore < 60) return;
+    if (edgeScore < 50) return;
 
     const reasons = [];
     if (isNarrowPredCpr) reasons.push('Narrow CPR');
-    if (isTightCompression) reasons.push('NR7 Compression');
+    if (isTightCompression) reasons.push('NR7 Coil');
     if (isVolExpansion) reasons.push('Vol ' + round_(volRatio, 1) + 'x');
-    if (isBreakoutProx) reasons.push('Near 52W High');
+    if (isBreakoutProx) reasons.push('Breakout Prox');
     if (isShortBreak) reasons.push('Short Momentum');
+    if (isRelAlphaMover) reasons.push((alpha1d >= 0 ? '+' : '') + round_(alpha1d, 1) + '% Alpha');
     if (!reasons.length && isActiveSetup) reasons.push(setupType);
 
     seen.add(sym);
@@ -1429,47 +1452,14 @@ function buildDynamicIntradayWatchlist(silent = false) {
       atrPct: round_(atrPct, 2),
       volRatio: round_(volRatio, 2),
       catalystReason: reasons.join(' + '),
-      score: round_(edgeScore, 1)
+      score: round_(clamp_(edgeScore, 0, 100), 1)
     });
   };
 
-  // Source A: Use MARKET_DATA only if fresh (<= 3 days old) and complete (>= 100 stocks)
-  const shMarket = sheet_('MARKET_DATA');
-  let usedMarketSheet = false;
-  if (shMarket.getLastRow() > 1) {
-    const mRows = shMarket.getRange(2, 1, shMarket.getLastRow() - 1, HEADERS.MARKET_DATA.length).getValues();
-    if (mRows.length >= 100) {
-      let isFresh = false;
-      try {
-        const sampleFetched = mRows[0][0];
-        const ageDays = sampleFetched ? ((new Date().getTime() - new Date(sampleFetched).getTime()) / 86400000) : 99;
-        if (ageDays <= 3.0) isFresh = true;
-      } catch(e) {}
-
-      if (isFresh) {
-        usedMarketSheet = true;
-        mRows.forEach(r => {
-          const sym = String(r[1] || '').trim().toUpperCase();
-          const yt = String(r[2] || '').trim();
-          const close = Number(r[4]) || 0;
-          const ret5d = Number(r[6]) || 0;
-          const ema21 = Number(r[9]) || 0;
-          const ema44 = Number(r[10]) || 0;
-          const rsi14 = Number(r[11]) || 50;
-          const atr = Number(r[12]) || 0;
-          const volRatio = Number(r[13]) || 0;
-          const turnover = Number(r[14]) || 0;
-          const high52w = Number(r[15]) || 0;
-          const setupType = String(r[17] || '').trim();
-          const isTight = setupType.indexOf('CONTRACTION') >= 0 || setupType.indexOf('RETEST') >= 0;
-          evaluateCandidate(sym, null, null, yt, close, turnover, atr, volRatio, ema21, ema44, rsi14, ret5d, high52w, setupType, isTight, false, 50);
-        });
-      }
-    }
-  }
-
-  // Source B: Live aligned 1D scan across STOCK_UNIVERSE with True Range ATR, NR7 & Predicted Narrow CPR
-  if (!usedMarketSheet && universe && universe.length) {
+  // Primary: ALWAYS scan live 1D bars across full active STOCK_UNIVERSE (~500+ NSE stocks)
+  // so NR7, Predicted Narrow CPR, exact closePosPct & same-day short/long breakouts are NEVER stale or missing!
+  let scannedLiveUniverse = false;
+  if (universe && universe.length) {
     const batchSize = 25;
     for (let b = 0; b < universe.length; b += batchSize) {
       const chunk = universe.slice(b, b + batchSize);
@@ -1480,6 +1470,7 @@ function buildDynamicIntradayWatchlist(silent = false) {
       }));
       let responses = [];
       try { responses = UrlFetchApp.fetchAll(requests); } catch(e) { continue; }
+      scannedLiveUniverse = true;
 
       responses.forEach((resp, idx) => {
         const x = chunk[idx];
@@ -1494,7 +1485,6 @@ function buildDynamicIntradayWatchlist(silent = false) {
           const rOpens = q.open || [];
           const rVols = q.volume || [];
 
-          // Build strictly aligned OHLCV bars (prevents index mismatch on null Yahoo candles!)
           const bars = [];
           for (let i = 0; i < rCloses.length; i++) {
             const c = Number(rCloses[i]), h = Number(rHighs[i]), l = Number(rLows[i]), o = Number(rOpens[i]), v = Number(rVols[i]);
@@ -1512,7 +1502,6 @@ function buildDynamicIntradayWatchlist(silent = false) {
           const volRatio = avgVol20 > 0 ? lastBar.v / avgVol20 : 0;
           const turnover = close * avgVol20;
 
-          // True Range ATR14
           const trs = [];
           for (let i = Math.max(1, n - 14); i < n; i++) {
             const prevC = bars[i - 1].c;
@@ -1523,36 +1512,67 @@ function buildDynamicIntradayWatchlist(silent = false) {
           const ema44 = bars.length >= 44 ? ema_(closes, 44) : 0;
           const rsi14 = rsi_(closes, 14);
           const high52w = max_(closes);
+          const ret1d = n >= 2 && bars[n - 2].c > 0 ? ((close - bars[n - 2].c) / bars[n - 2].c) * 100 : 0;
           const ret5d = n >= 6 && bars[n - 6].c > 0 ? ((close - bars[n - 6].c) / bars[n - 6].c) * 100 : 0;
 
-          // Predicted Tomorrow CPR Width % & NR7 Volatility Contraction
           const pivotP = (lastBar.h + lastBar.l + lastBar.c) / 3;
           const pivotBC = (lastBar.h + lastBar.l) / 2;
           const pivotTC = (pivotP - pivotBC) + pivotP;
           const cprWidthPct = pivotP > 0 ? (Math.abs(pivotTC - pivotBC) / pivotP) * 100 : 99;
-          const isNarrowPredCpr = cprWidthPct <= 0.30;
+          const isNarrowPredCpr = cprWidthPct <= 0.35;
 
           const lastRange = lastBar.h - lastBar.l;
           const last7Ranges = bars.slice(Math.max(0, n - 7), n - 1).map(bar => bar.h - bar.l);
           const isNR7 = lastRange > 0 && last7Ranges.length >= 6 && lastRange <= Math.min(...last7Ranges);
-          const isTightCompression = isNR7 || (atr > 0 && lastRange > 0 && lastRange < atr * 0.72);
+          const isTightCompression = isNR7 || (atr > 0 && lastRange > 0 && lastRange < atr * 0.78);
           const closePosPct = lastRange > 0 ? ((close - lastBar.l) / lastRange) * 100 : 50;
 
-          const setupType = isNarrowPredCpr ? 'NARROW CPR WATCH' : (isTightCompression ? 'NR7 CONTRACTION' : (close > ema21 && volRatio >= 1.4 ? 'MOMENTUM SURGE' : 'NONE'));
-          evaluateCandidate(x.symbol, x.company, x.sector, x.yahooTicker, close, turnover, atr, volRatio, ema21, ema44, rsi14, ret5d, high52w, setupType, isTightCompression, isNarrowPredCpr, closePosPct);
+          const setupType = isNarrowPredCpr ? 'NARROW CPR WATCH' :
+            (isTightCompression ? 'NR7 CONTRACTION' :
+            (close > ema21 && volRatio >= 1.35 ? 'MOMENTUM SURGE' :
+            (close < ema21 && volRatio >= 1.35 ? 'SHORT BREAKDOWN WATCH' : 'NONE')));
+          evaluateCandidate(x.symbol, x.company, x.sector, x.yahooTicker, close, turnover, atr, volRatio, ema21, ema44, rsi14, ret1d, ret5d, high52w, setupType, isTightCompression, isNarrowPredCpr, closePosPct);
         } catch(err) {}
       });
     }
   }
 
-  // Sort purely by edge strength (no fixed count cap!)
+  // Fallback ONLY if live Yahoo universe returned nothing (e.g. offline/quota)
+  let usedMarketSheet = false;
+  if (!qualified.length) {
+    const shMarket = sheet_('MARKET_DATA');
+    if (shMarket.getLastRow() > 1) {
+      const mRows = shMarket.getRange(2, 1, shMarket.getLastRow() - 1, HEADERS.MARKET_DATA.length).getValues();
+      if (mRows.length >= 50) {
+        usedMarketSheet = true;
+        mRows.forEach(r => {
+          const sym = String(r[1] || '').trim().toUpperCase();
+          const yt = String(r[2] || '').trim();
+          const close = Number(r[4]) || 0;
+          const ret5d = Number(r[6]) || 0;
+          const ema21 = Number(r[9]) || 0;
+          const ema44 = Number(r[10]) || 0;
+          const rsi14 = Number(r[11]) || 50;
+          const atr = Number(r[12]) || 0;
+          const volRatio = Number(r[13]) || 0;
+          const turnover = Number(r[14]) || 0;
+          const high52w = Number(r[15]) || 0;
+          const setupType = String(r[17] || '').trim();
+          const isTight = setupType.indexOf('CONTRACTION') >= 0 || setupType.indexOf('RETEST') >= 0;
+          const syntheticClosePos = close > ema21 ? 70 : 30;
+          evaluateCandidate(sym, null, null, yt, close, turnover, atr, volRatio, ema21, ema44, rsi14, 0, ret5d, high52w, setupType, isTight, false, syntheticClosePos);
+        });
+      }
+    }
+  }
+
   qualified.sort((a, b) => b.score - a.score);
 
   const meta = {
     count: qualified.length,
     dateStr: Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd'),
     filteredAt: Utilities.formatDate(new Date(), CFG.TZ, 'dd-MMM HH:mm') + ' IST',
-    source: usedMarketSheet ? 'Fresh 500-Stock MARKET_DATA' : 'Live Universe 1D Filter (NR7/CPR/ATR/Vol)'
+    source: usedMarketSheet ? 'Fallback MARKET_DATA' : (scannedLiveUniverse ? 'Full 500+ Live Universe (NR7/CPR/Vol/RS)' : 'Universe')
   };
 
   try {
@@ -1581,6 +1601,111 @@ function getDynamicIntradayWatchlist_() {
     return { stocks: Array.isArray(stocks) ? stocks : [], meta: meta };
   } catch(e) {
     return null;
+  }
+}
+
+function isRecentTradingWatchlistDate_(wlYmd, todayYmd) {
+  if (!wlYmd || !todayYmd) return false;
+  try {
+    const diffDays = (new Date(todayYmd + 'T00:00:00+05:30').getTime() - new Date(wlYmd + 'T00:00:00+05:30').getTime()) / 86400000;
+    const istDay = Number(Utilities.formatDate(new Date(), CFG.TZ, 'u'));
+    const maxGap = (istDay === 1) ? 3.5 : 1.5; // Mon morning accepts Fri/Sun watchlist; midweek <= 1.5 days old
+    return diffDays >= -0.5 && diffDays <= maxGap;
+  } catch(e) {
+    return false;
+  }
+}
+
+/**
+ * Morning Live Opening-Drive & Sudden News Gap Merger (09:30–10:45 AM IST once/session):
+ * Scans STOCK_UNIVERSE quick 1D/live bars so stocks gapping/moving >= 1.5% on opening volume
+ * that were quiet yesterday night get dynamically injected into today's live intraday bucket!
+ */
+function mergeMorningGapMoversIntoWatchlist_(watchlistRes, todayStr) {
+  try {
+    const res = watchlistRes || { stocks: [], meta: { count: 0, filteredAt: 'Auto' } };
+    const nowTime = Number(Utilities.formatDate(new Date(), CFG.TZ, 'HHmm'));
+    if (!isWeekday_() || nowTime < 930 || nowTime > 1045) return res;
+
+    const sp = PropertiesService.getScriptProperties();
+    const mergeKey = 'MORNING_GAP_MERGED_' + todayStr;
+    if (sp.getProperty(mergeKey)) return res;
+
+    const universe = getUniverse_();
+    if (!universe || !universe.length) return res;
+
+    const existingSet = new Set((res.stocks || []).map(s => String(s.symbol || '').trim().toUpperCase()));
+    const earningsMap = {};
+    try { Object.assign(earningsMap, getUpcomingEarningsMap_()); } catch(e) {}
+
+    const minTurnover = Number(getSetting_('MIN_INTRADAY_TURNOVER_CR', 8)) * 10000000;
+    const minPrice = Math.max(60, Number(CFG.INTRADAY_MIN_PRICE || 60));
+    const maxPrice = Number(CFG.INTRADAY_MAX_PRICE || 2500);
+    const added = [];
+
+    for (let b = 0; b < universe.length; b += 25) {
+      const chunk = universe.slice(b, b + 25);
+      const reqs = chunk.map(x => ({
+        url: CFG.YAHOO_BASE + encodeURIComponent(x.yahooTicker) + '?interval=1d&range=1mo',
+        muteHttpExceptions: true,
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      }));
+      let resps = [];
+      try { resps = UrlFetchApp.fetchAll(reqs); } catch(e) { continue; }
+      resps.forEach((resp, idx) => {
+        const x = chunk[idx];
+        const sym = x ? String(x.symbol || '').trim().toUpperCase() : '';
+        if (!sym || existingSet.has(sym) || DELISTED_TICKERS.indexOf(sym) >= 0 || earningsMap[sym]) return;
+        if (!resp || resp.getResponseCode() !== 200) return;
+        try {
+          const json = JSON.parse(resp.getContentText());
+          const q = ((((json.chart || {}).result || [])[0] || {}).indicators || {}).quote ? json.chart.result[0].indicators.quote[0] : null;
+          if (!q) return;
+          const rC = q.close || [], rV = q.volume || [];
+          const bars = [];
+          for (let i = 0; i < rC.length; i++) {
+            const c = Number(rC[i]), v = Number(rV[i]) || 0;
+            if (isFinite(c) && c > 0) bars.push({ c: c, v: v });
+          }
+          if (bars.length < 10) return;
+          const cmp = bars[bars.length - 1].c;
+          const pdc = bars[bars.length - 2].c;
+          if (cmp < minPrice || cmp > maxPrice || pdc <= 0) return;
+          const chgPct = pct_(cmp, pdc);
+          const avgVol = mean_(bars.slice(Math.max(0, bars.length - 16), bars.length - 1).map(bb => bb.v)) || 1;
+          const turnover = cmp * avgVol;
+          if (turnover < minTurnover) return;
+          const curVolRatio = avgVol > 0 ? bars[bars.length - 1].v / avgVol : 0;
+          if (Math.abs(chgPct) >= 1.5 && Math.abs(chgPct) <= 5.5 && curVolRatio >= 0.45) {
+            existingSet.add(sym);
+            added.push({
+              symbol: sym,
+              company: x.company || sym,
+              sector: x.sector || 'NSE',
+              yahooTicker: x.yahooTicker || defaultYahooTicker_(sym, 'NSE'),
+              turnoverCr: round_(turnover / 10000000, 1),
+              atrPct: round_(Math.abs(chgPct), 2),
+              volRatio: round_(curVolRatio, 2),
+              catalystReason: 'Live Morning Move (' + (chgPct >= 0 ? '+' : '') + round_(chgPct, 1) + '%)',
+              score: 78
+            });
+          }
+        } catch(e) {}
+      });
+    }
+
+    const mergedStocks = [...(res.stocks || []), ...added].sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+    const mergedMeta = Object.assign({}, res.meta || {}, {
+      count: mergedStocks.length,
+      filteredAt: Utilities.formatDate(new Date(), CFG.TZ, 'dd-MMM HH:mm') + ' IST (+' + added.length + ' Live Morning)',
+      dateStr: todayStr
+    });
+    sp.setProperty('DYNAMIC_INTRADAY_WATCHLIST', JSON.stringify(mergedStocks));
+    sp.setProperty('DYNAMIC_INTRADAY_META', JSON.stringify(mergedMeta));
+    sp.setProperty(mergeKey, 'DONE');
+    return { stocks: mergedStocks, meta: mergedMeta };
+  } catch(e) {
+    return watchlistRes;
   }
 }
 
@@ -1641,9 +1766,9 @@ function updateTodayIntradayFound_(candidates, alertStatusMap) {
 
       const numVol = parseFloat(String(c.volRatio || '0').replace(/[^0-9.]/g, '')) || 0;
       const isMidChop = adv.indexOf('[MID-DAY CHOP]') >= 0;
-      if (Number(c.cmp) < 80 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 1) return;
+      if (Number(c.cmp) < 60 || Number(c.cmp) > 2500 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 1) return;
       if (Number(c.score) < 85 || numVol < 1.75) return;
-      if (isMidChop && (Number(c.score) < 92 || numVol < 2.50)) return;
+      if (isMidChop && (Number(c.score) < 88 || numVol < 2.25)) return;
 
       const side = String(c.setupType || '').indexOf('SELL') >= 0 || sig.indexOf('SELL') >= 0 ? 'SELL' : 'BUY';
       const sym = String(c.symbol || '').trim().toUpperCase();
@@ -6053,10 +6178,10 @@ function logIntradaySetupsToBacktest_(candidates) {
       const isMidChop = advStr.indexOf('[MID-DAY CHOP]') >= 0;
       const numVol = parseFloat(String(c.volRatio || '0').replace(/[^0-9.]/g, '')) || 0;
       // Ensure ONLY top-tier, brokerage-efficient setups enter effective Intraday budget
-      if (Number(c.cmp) < 80 || Number(c.cmp) > 2500 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 2) return;
+      if (Number(c.cmp) < 60 || Number(c.cmp) > 2500 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 2) return;
       if (Number(c.maxRisk) < 120) return;
-      if (isMidChop && (Number(c.score) < 90 || numVol < 2.50)) return;
-      if (numVol < 1.85 || Number(c.score) < (dynProf.minScore || 85)) return;
+      if (isMidChop && (Number(c.score) < 88 || numVol < 2.25)) return;
+      if (numVol < 1.75 || Number(c.score) < (dynProf.minScore || 85)) return;
 
       const reqMargin = Number(c.investedMargin) || Math.round((Number(c.cmp) * Number(c.tradeQty)) / leverage);
       if (openMarginUsed + reqMargin > intradayCapital) {
@@ -8306,6 +8431,11 @@ function ensureAlertSettingsExist_() {
     if (existingKeys.indexOf('INTRADAY_DAILY_MAX_LOSS') !== -1 && Number(getSetting_('INTRADAY_DAILY_MAX_LOSS', 550)) > 550) {
       setSetting_('INTRADAY_DAILY_MAX_LOSS', 550);
     }
+  }
+  if (existingKeys.indexOf('MIN_INTRADAY_TURNOVER_CR') === -1) {
+    newRows.push(['MIN_INTRADAY_TURNOVER_CR', 8, 'Min 20D avg daily turnover in Cr (₹8Cr) for dynamic intraday bucket']);
+  } else if (Number(getSetting_('MIN_INTRADAY_TURNOVER_CR', 8)) >= 20) {
+    setSetting_('MIN_INTRADAY_TURNOVER_CR', 8);
   }
   if (existingKeys.indexOf('INTRADAY_DAILY_MAX_LOSS') === -1) {
     newRows.push(['INTRADAY_DAILY_MAX_LOSS', 550, 'Hard daily intraday stop-loss limit in INR (2.75% of ₹20K = ₹550/day)']);
