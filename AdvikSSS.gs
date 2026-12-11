@@ -78,6 +78,7 @@ const CFG = {
   INTRADAY_CAPITAL: 20000,            // ₹20,000 dedicated Total Intraday Budget
   INTRADAY_RISK_PCT: 1.5,             // 1.5% risk per intraday trade (₹300 max SL on ₹20K -> 65-70% WR discipline)
   INTRADAY_DAILY_MAX_LOSS: 550,       // 2.75% hard daily max loss circuit breaker (₹550/day)
+  INTRADAY_EPOCH_START_DATE: '2026-12-07', // Clean ₹20,000 Intraday benchmark start date (ignores older legacy data)
   INTRADAY_MARGIN_LEVERAGE: 5,        // Standard 5x MIS broker leverage (Max ₹10,000 margin/trade = ₹50,000 exposure)
   MAX_ALLOCATION_PCT: 25.0,           // Max 25% Swing capital per stock (₹12,500 max on ₹50K -> up to 4 positions)
   MAX_CONCURRENT_POSITIONS: 4,        // Max 4 concurrent live Swing trades inside ₹50K cash budget
@@ -352,6 +353,7 @@ function onOpen() {
       .addItem('🧪 Run 90-Day Historical Strategy Simulation (100+ Trades)', 'runHistoricalStrategySimulation')
       .addItem('📊 View / Refresh Performance Dashboard', 'refreshPerformanceDashboard')
       .addItem('🎨 Apply Full Green/Red Row Colors to Closed Trades', 'applyClosedTradeRowColors')
+      .addItem('🧹 Clear Intraday Backtest Before Dec 7 (₹20K Benchmark)', 'clearPreDec7IntradayBacktest')
       .addItem('⚠️ Clear / Reset Backtest History', 'resetBacktestDataSafely'))
     .addToUi();
 }
@@ -450,8 +452,10 @@ function getIntradayLiveStats_() {
       const range = sh.getRange(2, 1, sh.getLastRow() - 1, HEADERS.INTRADAY_BACKTEST.length);
       const rows = range.getValues();
       const disp = range.getDisplayValues();
+      const intraEpoch = String(getSetting_('INTRADAY_EPOCH_START_DATE', CFG.INTRADAY_EPOCH_START_DATE || '2026-12-07')).trim();
       rows.forEach((r, idx) => {
         const dStr = parseSheetDateYMD_(r[1], (disp[idx] || [])[1]);
+        if (intraEpoch && (!dStr || dStr < intraEpoch)) return;
         const st = String(r[15] || '').trim().toUpperCase();
         if (st === 'VOID') return;
         const pnl = parseFloat(String(r[20] === undefined ? '0' : r[20]).replace(/[^0-9.-]/g, '')) || 0;
@@ -6216,6 +6220,15 @@ function parseSheetTimeHHMM_(rawVal, dispVal) {
  * - Checks ^NSEI calendar to distinguish real Market Holidays/Weekends from missing 5m bars (with 1D daily close fallback)
  */
 function auditIntradayBacktest() {
+  try {
+    const sp = PropertiesService.getScriptProperties();
+    const epochCutoff = String(getSetting_('INTRADAY_EPOCH_START_DATE', CFG.INTRADAY_EPOCH_START_DATE || '2026-12-07')).trim();
+    if (epochCutoff && !sp.getProperty('INTRA_PRUNED_PRE_' + epochCutoff)) {
+      purgeIntradayBacktestBefore_(epochCutoff, false);
+      sp.setProperty('INTRA_PRUNED_PRE_' + epochCutoff, 'DONE');
+    }
+  } catch(e) {}
+
   const sh = sheet_('INTRADAY_BACKTEST');
   if (sh.getLastRow() < 2) {
     notifyUser_('INTRADAY_BACKTEST is empty. Run live scans during market hours.', 'Intraday Audit');
@@ -6995,10 +7008,17 @@ function refreshPerformanceDashboard() {
   const intraSh = sheet_('INTRADAY_BACKTEST');
   const swingSh = sheet_('SWING_BACKTEST');
 
-  const intraRows = intraSh.getLastRow() > 1 ? intraSh.getRange(2, 1, intraSh.getLastRow() - 1, HEADERS.INTRADAY_BACKTEST.length).getValues() : [];
+  const intraRange = intraSh.getLastRow() > 1 ? intraSh.getRange(2, 1, intraSh.getLastRow() - 1, HEADERS.INTRADAY_BACKTEST.length) : null;
+  const intraRows = intraRange ? intraRange.getValues() : [];
+  const intraDisp = intraRange ? intraRange.getDisplayValues() : [];
+  const intraEpoch = String(getSetting_('INTRADAY_EPOCH_START_DATE', CFG.INTRADAY_EPOCH_START_DATE || '2026-12-07')).trim();
   const swingRows = swingSh.getLastRow() > 1 ? swingSh.getRange(2, 1, swingSh.getLastRow() - 1, HEADERS.SWING_BACKTEST.length).getValues() : [];
 
-  const closedIntra = intraRows.filter(r => String(r[15]).toUpperCase() === 'CLOSED');
+  const closedIntra = intraRows.filter((r, idx) => {
+    if (String(r[15]).toUpperCase() !== 'CLOSED') return false;
+    const dStr = parseSheetDateYMD_(r[1], (intraDisp[idx] || [])[1]);
+    return !intraEpoch || (dStr && dStr >= intraEpoch);
+  });
   const closedSwing = swingRows.filter(r => String(r[15]).toUpperCase() === 'CLOSED');
   const allClosed = [...closedIntra.map(r => ({ setup: r[6], result: r[21], pnl: Number(r[20]) || 0, r: Number(r[19]) || 0, type: 'INTRADAY' })),
                      ...closedSwing.map(r => ({ setup: r[7], result: r[22], pnl: Number(r[21]) || 0, r: Number(r[20]) || 0, type: 'SWING' }))];
@@ -7947,6 +7967,64 @@ function resetBacktestDataSafely() {
 }
 
 /**
+ * Erases ONLY INTRADAY_BACKTEST rows strictly prior to 2026-12-07 (leaving SWING_BACKTEST untouched)
+ * so ₹20,000 Intraday benchmarking starts cleanly from Dec 7, 2026.
+ */
+function clearPreDec7IntradayBacktest() {
+  const ui = SpreadsheetApp.getUi();
+  const cutoff = String(getSetting_('INTRADAY_EPOCH_START_DATE', CFG.INTRADAY_EPOCH_START_DATE || '2026-12-07')).trim();
+  const res = ui.alert(
+    '🧹 Clear Intraday Backtest Before ' + cutoff,
+    'This will erase all INTRADAY_BACKTEST rows older than ' + cutoff + ' while keeping ' + cutoff + '+ rows and leaving SWING_BACKTEST untouched.\n\nProceed?',
+    ui.ButtonSet.YES_NO
+  );
+  if (res !== ui.Button.YES) return;
+  const stats = purgeIntradayBacktestBefore_(cutoff, true);
+  try {
+    PropertiesService.getScriptProperties().setProperty('INTRA_PRUNED_PRE_' + cutoff, 'DONE');
+  } catch(e) {}
+  notifyUser_('Removed ' + stats.removed + ' pre-' + cutoff + ' Intraday rows (' + stats.kept + ' retained from ' + cutoff + '+).', 'Intraday Benchmark Cleaned');
+}
+
+function purgeIntradayBacktestBefore_(cutoffYmd, refreshUi) {
+  const cutoff = String(cutoffYmd || '2026-12-07').trim();
+  const sh = sheet_('INTRADAY_BACKTEST');
+  if (!sh || sh.getLastRow() < 2) return { removed: 0, kept: 0 };
+
+  const numRows = sh.getLastRow() - 1;
+  const numCols = Math.max(HEADERS.INTRADAY_BACKTEST.length, sh.getLastColumn());
+  const range = sh.getRange(2, 1, numRows, numCols);
+  const rows = range.getValues();
+  const disp = range.getDisplayValues();
+
+  const keptRows = [];
+  let removed = 0;
+  rows.forEach((r, idx) => {
+    const dStr = parseSheetDateYMD_(r[1], (disp[idx] || [])[1]);
+    if (dStr && dStr >= cutoff) {
+      keptRows.push(r);
+    } else {
+      removed++;
+    }
+  });
+
+  if (removed > 0) {
+    range.clearContent();
+    try { range.setBackground(null).setFontColor(null); } catch(e) {}
+    if (keptRows.length) {
+      sh.getRange(2, 1, keptRows.length, keptRows[0].length).setValues(keptRows);
+    }
+    try { styleBacktestSheetRows_(sh, keptRows, 'INTRADAY'); } catch(e) {}
+    if (refreshUi) {
+      try { refreshPerformanceDashboard(); } catch(e) {}
+      try { renderIntradayKpiRow_(sheet_('INTRADAY_DASHBOARD')); } catch(e) {}
+    }
+    log_('INFO', 'purgeIntradayBacktestBefore_', 'Removed ' + removed + ' pre-' + cutoff + ' INTRADAY_BACKTEST rows; kept ' + keptRows.length + ' rows.');
+  }
+  return { removed: removed, kept: keptRows.length };
+}
+
+/**
  * Complete 1-click Monday Fresh Start for the Swing Engine:
  * Cancels/clears all old TRADE_HISTORY positions, clears SWING_BACKTEST,
  * clears DAILY_SIGNALS & DAILY SCAN_CACHE, enforces ₹50,000 money-management rules,
@@ -8231,6 +8309,9 @@ function ensureAlertSettingsExist_() {
   }
   if (existingKeys.indexOf('INTRADAY_DAILY_MAX_LOSS') === -1) {
     newRows.push(['INTRADAY_DAILY_MAX_LOSS', 550, 'Hard daily intraday stop-loss limit in INR (2.75% of ₹20K = ₹550/day)']);
+  }
+  if (existingKeys.indexOf('INTRADAY_EPOCH_START_DATE') === -1) {
+    newRows.push(['INTRADAY_EPOCH_START_DATE', '2026-12-07', 'Clean ₹20K Intraday benchmark start date (YYYY-MM-DD)']);
   }
   if (existingKeys.indexOf('INTRADAY_MARGIN_LEVERAGE') === -1) {
     newRows.push(['INTRADAY_MARGIN_LEVERAGE', 5, 'Broker MIS intraday leverage (default 5x)']);
