@@ -415,8 +415,11 @@ function getIntradayLiveStats_() {
   const intraCapital = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
   const leverage = Number(getSetting_('INTRADAY_MARGIN_LEVERAGE', CFG.INTRADAY_MARGIN_LEVERAGE || 5));
   const todayStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
+  const monthStr = todayStr.slice(0, 7);
   const stats = {
     capital: intraCapital,
+    baseCapital: intraCapital,
+    effectiveCapital: intraCapital,
     todayTrades: 0,
     todayWins: 0,
     todayLosses: 0,
@@ -426,13 +429,21 @@ function getIntradayLiveStats_() {
     todayClosedLoss: 0,
     todayLiveMtm: 0,
     todayNetPnl: 0,
+    monthNetPnl: 0,
+    monthWins: 0,
+    monthLosses: 0,
+    preMonthNetPnl: 0,
     allClosedCount: 0,
     allWins: 0,
     allLosses: 0,
     allGrossProfit: 0,
     allGrossLoss: 0,
-    allNetPnl: 0
+    allNetPnl: 0,
+    recent10Pnl: 0,
+    winStreak: 0,
+    lossStreak: 0
   };
+  const closedPnls = [];
   try {
     const sh = sheet_('INTRADAY_BACKTEST');
     if (sh && sh.getLastRow() > 1) {
@@ -450,10 +461,26 @@ function getIntradayLiveStats_() {
         if (isClosed) {
           stats.allClosedCount++;
           stats.allNetPnl += pnl;
-          if (pnl > 0) stats.allGrossProfit += pnl;
-          else if (pnl < 0) stats.allGrossLoss += pnl;
+          closedPnls.push(pnl);
+          if (pnl > 0) {
+            stats.allGrossProfit += pnl;
+            stats.winStreak++;
+            stats.lossStreak = 0;
+          } else if (pnl < 0) {
+            stats.allGrossLoss += pnl;
+            stats.lossStreak++;
+            stats.winStreak = 0;
+          }
           if (res === 'WIN' || pnl > 0) stats.allWins++;
           else if (res === 'LOSS' || pnl < 0) stats.allLosses++;
+
+          if (dStr && dStr.slice(0, 7) === monthStr) {
+            stats.monthNetPnl += pnl;
+            if (res === 'WIN' || pnl > 0) stats.monthWins++;
+            else if (res === 'LOSS' || pnl < 0) stats.monthLosses++;
+          } else if (dStr && dStr < monthStr + '-01') {
+            stats.preMonthNetPnl += pnl;
+          }
         }
 
         if (dStr === todayStr) {
@@ -472,13 +499,121 @@ function getIntradayLiveStats_() {
       });
     }
   } catch(e) {}
-  stats.todayOpenMargin = Math.min(stats.capital, Math.round(stats.todayOpenMargin));
-  stats.todayFreeMargin = Math.max(0, stats.capital - stats.todayOpenMargin);
-  stats.todayNetPnl = Math.round(stats.todayClosedProfit + stats.todayClosedLoss + stats.todayLiveMtm);
+  stats.recent10Pnl = Math.round(closedPnls.slice(-10).reduce((acc, v) => acc + v, 0));
   stats.allNetPnl = Math.round(stats.allNetPnl);
+  stats.monthNetPnl = Math.round(stats.monthNetPnl);
+  stats.monthStartCapital = Math.max(Math.round(stats.capital * 0.50), stats.capital + Math.round(stats.preMonthNetPnl));
+  stats.monthTargetProfit = Math.round(stats.monthStartCapital * 0.65);
+  stats.monthTargetProgressPct = stats.monthTargetProfit > 0 ? round_((stats.monthNetPnl / stats.monthTargetProfit) * 100, 1) : 0;
+  stats.effectiveCapital = Math.max(Math.round(stats.capital * 0.50), stats.capital + stats.allNetPnl);
+  stats.todayOpenMargin = Math.min(stats.effectiveCapital, Math.round(stats.todayOpenMargin));
+  stats.todayFreeMargin = Math.max(0, stats.effectiveCapital - stats.todayOpenMargin);
+  stats.todayNetPnl = Math.round(stats.todayClosedProfit + stats.todayClosedLoss + stats.todayLiveMtm);
   stats.allGrossProfit = Math.round(stats.allGrossProfit);
   stats.allGrossLoss = Math.round(stats.allGrossLoss);
   return stats;
+}
+
+/**
+ * Dynamic Anti-Martingale Equity-Curve Risk Profiler (Base ₹20,000 + Realized P&L):
+ * - Effective capital compounds UP on cumulative net profit & scales DOWN on net loss (50% capital floor).
+ * - In drawdown / after a daily loss -> cuts risk to 0.50x–0.65x (capital shield) & tightens score hurdle (88+).
+ * - In healthy profit / green streak -> presses winning edge up to 1.25x–1.50x using house money only.
+ */
+function computeDynamicIntradayRiskProfile_(st) {
+  const s = st || getIntradayLiveStats_();
+  const baseCap = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
+  const effCap = Number(s.effectiveCapital) || Math.max(Math.round(baseCap * 0.50), baseCap + (Number(s.allNetPnl) || 0));
+  const basePct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 1.5));
+  const baseRisk = Math.max(150, Math.round(effCap * (basePct / 100)));
+  const dailyMaxLoss = Math.round(Math.max(300, Math.min(Number(getSetting_('INTRADAY_DAILY_MAX_LOSS', CFG.INTRADAY_DAILY_MAX_LOSS || 550)) * (effCap / baseCap), baseRisk * 2)));
+
+  const todayProfit = Number(s.todayClosedProfit) || 0;
+  const todayNet = Number(s.todayNetPnl) || 0;
+  const todayLosses = Number(s.todayLosses) || 0;
+  const todayTrades = Number(s.todayTrades) || 0;
+  const allNet = Number(s.allNetPnl) || 0;
+  const recent10 = Number(s.recent10Pnl) || 0;
+  const winStreak = Number(s.winStreak) || 0;
+  const lossStreak = Number(s.lossStreak) || 0;
+
+  // Anti-Giveback Profit Lock: once day closes >= 2x baseRisk (₹600+), halt if >= 40% of peak closed profit is given back
+  let res;
+  const profitGivebackHalt = (todayProfit >= baseRisk * 2) && (todayNet < todayProfit * 0.60);
+  if (todayLosses >= 2 || todayNet <= -dailyMaxLoss || todayTrades >= 3 || profitGivebackHalt) {
+    res = {
+      mode: profitGivebackHalt ? '🔒 PROFIT LOCKED (DAY HALT)' : '🛑 DAILY SHIELD HALT',
+      multiplier: 0,
+      riskBudget: 0,
+      baseRisk: baseRisk,
+      maxMarginPct: 0,
+      minScore: 100,
+      halted: true,
+      reason: profitGivebackHalt ? 'Locked day profits preserved (>=40% giveback guard)' : 'Daily loss/trade limit reached'
+    };
+  } else if (todayLosses >= 1 && todayNet <= 0) {
+    const mult = 0.50;
+    res = {
+      mode: '🛡️ LOSS RECOVERY SHIELD (0.50x)',
+      multiplier: mult,
+      riskBudget: Math.max(125, Math.round(baseRisk * mult)),
+      baseRisk: baseRisk,
+      maxMarginPct: 0.35,
+      minScore: 88,
+      halted: false,
+      reason: 'Scaled down to 0.50x risk after today loss to protect capital'
+    };
+  } else if (allNet < 0 || recent10 < 0 || lossStreak >= 2) {
+    const mult = 0.65;
+    res = {
+      mode: '🛡️ CONSERVATIVE (0.65x)',
+      multiplier: mult,
+      riskBudget: Math.max(150, Math.round(baseRisk * mult)),
+      baseRisk: baseRisk,
+      maxMarginPct: 0.40,
+      minScore: 88,
+      halted: false,
+      reason: 'Drawdown defense active (All: ' + fmtSignedInr_(allNet) + ', Last10: ' + fmtSignedInr_(recent10) + ')'
+    };
+  } else if (todayLosses === 0 && todayProfit >= baseRisk && (allNet >= 0 || recent10 > 0)) {
+    const houseCap = Math.min(Math.round(baseRisk * 1.50), baseRisk + Math.round(todayProfit * 0.35));
+    const mult = round_(houseCap / baseRisk, 2);
+    res = {
+      mode: '🚀 HOUSE-MONEY BOOST (' + mult + 'x)',
+      multiplier: mult,
+      riskBudget: houseCap,
+      baseRisk: baseRisk,
+      maxMarginPct: 0.50,
+      minScore: 85,
+      halted: false,
+      reason: 'Pressing edge using locked today profit (' + fmtSignedInr_(todayProfit) + ')'
+    };
+  } else if (todayLosses === 0 && allNet >= baseRisk * 4 && recent10 >= baseRisk * 2.5 && winStreak >= 1) {
+    const mult = 1.25;
+    res = {
+      mode: '🔥 PROFIT EXPANSION (1.25x)',
+      multiplier: mult,
+      riskBudget: Math.round(baseRisk * mult),
+      baseRisk: baseRisk,
+      maxMarginPct: 0.48,
+      minScore: 85,
+      halted: false,
+      reason: 'Healthy equity curve (+₹' + allNet + ', Last10 +₹' + recent10 + ') unlocking 1.25x sizing'
+    };
+  } else {
+    res = {
+      mode: '⚖️ STANDARD (1.0x)',
+      multiplier: 1.0,
+      riskBudget: baseRisk,
+      baseRisk: baseRisk,
+      maxMarginPct: 0.45,
+      minScore: 85,
+      halted: false,
+      reason: 'Balanced 1.5% baseline sizing'
+    };
+  }
+  res.effectiveCapital = effCap;
+  return res;
 }
 
 function fmtSignedInr_(val) {
@@ -490,6 +625,7 @@ function fmtSignedInr_(val) {
 
 function renderIntradayKpiRow_(sh, niftyStatus, watchlistMeta) {
   const st = getIntradayLiveStats_();
+  const riskProf = computeDynamicIntradayRiskProfile_(st);
   const todayFound = getTodayIntradayFound_();
   const displayTrades = Math.max(st.todayTrades, todayFound.length);
 
@@ -506,13 +642,17 @@ function renderIntradayKpiRow_(sh, niftyStatus, watchlistMeta) {
 
   const wlNote = (watchlistMeta && watchlistMeta.count !== undefined) ? (' | 🎯 Watchlist: ' + watchlistMeta.count + ' Dynamic') : '';
   const niftyNote = (niftyStatus && niftyStatus.label) ? (' | Nifty: ' + niftyStatus.label) : '';
+  const mtdTrades = (st.monthWins || 0) + (st.monthLosses || 0);
+  const mtdWr = mtdTrades > 0 ? round_((st.monthWins / mtdTrades) * 100, 1) : 0;
+  const mtdNote = ' | 📅 MTD: ' + fmtSignedInr_(st.monthNetPnl) + ' (' + mtdWr + '% WR, ' + st.monthTargetProgressPct + '% of +65% Goal ₹' + (st.monthTargetProfit || 0).toLocaleString('en-IN') + ')';
+  const riskNote = ' | Eff.Cap: ₹' + (st.effectiveCapital || st.capital).toLocaleString('en-IN') + ' | ' + riskProf.mode + (riskProf.halted ? '' : (' ₹' + riskProf.riskBudget + '/tr'));
   const allWr = st.allClosedCount > 0 ? round_((st.allWins / st.allClosedCount) * 100, 1) : 0;
   const kpiSummary =
     '💰 TODAY: Profit ' + fmtSignedInr_(st.todayClosedProfit) + ' | Loss ' + fmtSignedInr_(st.todayClosedLoss) +
     (st.todayOpenCount > 0 ? (' | Live Open MTM ' + fmtSignedInr_(st.todayLiveMtm)) : '') +
     '  ||  🏆 OVERALL INTRADAY: Net ' + fmtSignedInr_(st.allNetPnl) +
     ' (Profit ' + fmtSignedInr_(st.allGrossProfit) + ' | Loss ' + fmtSignedInr_(st.allGrossLoss) +
-    ' | ' + st.allWins + 'W/' + st.allLosses + 'L = ' + allWr + '% WR)' + niftyNote + wlNote;
+    ' | ' + st.allWins + 'W/' + st.allLosses + 'L = ' + allWr + '% WR)' + mtdNote + riskNote + niftyNote + wlNote;
   sh.getRange('E3:W3').merge().setValue(kpiSummary)
     .setFontColor(st.todayNetPnl < 0 ? '#78281F' : '#1B5E20')
     .setFontWeight('bold')
@@ -721,6 +861,9 @@ function startIntradayScan(isManual = false) {
       log_('WARN', 'startIntradayScan_NiftyWind', e.message);
     }
 
+    const dynIntraStats = getIntradayLiveStats_();
+    const dynRiskProf = computeDynamicIntradayRiskProfile_(dynIntraStats);
+    const effIntraCapital = dynRiskProf.effectiveCapital || dynIntraStats.effectiveCapital || Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
     const intradayCandidates = [];
     const batchSize = 10; // Safe batch size prevents Google Apps Script socket resets
 
@@ -1055,12 +1198,12 @@ function startIntradayScan(isManual = false) {
               } else if (isMidDayChop && (score < 90 || recentVolRatio < 2.50 || Math.abs(dayChangePct) < 0.8)) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
                 advisory = 'ZERO-NOISE BLOCKED: Mid-day window (11:30–13:15) requires score >= 90, >= 0.8% trend move & 2.5x Vol.';
-              } else if (score >= 85) {
+              } else if (score >= (dynRiskProf.minScore || 85)) {
                 signal = '🟢 STRONG BUY (INST.)';
-                advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Delta ' + buyVolPct + '%]';
+                advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Delta ' + buyVolPct + '% | ' + dynRiskProf.mode + ']';
               } else {
                 signal = '⚪ AVOID (LOW SCORE ' + score + ')';
-                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 85 institutional threshold (₹20K quality filter).';
+                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict ' + (dynRiskProf.minScore || 85) + ' dynamic hurdle (' + dynRiskProf.mode + ').';
               }
             } else { // SHORT SIGNALS
               const isExtremeDump = (dayChangePct <= -1.5) && (recentVolRatio >= 3.00) && (score >= 95);
@@ -1103,24 +1246,24 @@ function startIntradayScan(isManual = false) {
               } else if (isMidDayChop && (score < 90 || recentVolRatio < 2.50 || Math.abs(dayChangePct) < 0.8)) {
                 signal = '🟡 AVOID (MID-DAY CHOP)';
                 advisory = 'ZERO-NOISE BLOCKED: Mid-day window (11:30–13:15) requires score >= 90, >= 0.8% trend move & 2.5x Vol.';
-              } else if (score >= 85) {
+              } else if (score >= (dynRiskProf.minScore || 85)) {
                 signal = '🔴 STRONG SELL (SHORT)';
-                advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Sell Delta ' + round_(100 - buyVolPct, 1) + '%]';
+                advisory += ' [Zero-Noise Confirmed: Vol ' + recentVolRatio + 'x | Body ' + bodyPct + '% | Sell Delta ' + round_(100 - buyVolPct, 1) + '% | ' + dynRiskProf.mode + ']';
               } else {
                 signal = '⚪ AVOID (LOW SCORE ' + score + ')';
-                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict 85 institutional threshold (₹20K quality filter).';
+                advisory = 'ZERO-NOISE REJECTED: Conviction score ' + score + ' below strict ' + (dynRiskProf.minScore || 85) + ' dynamic hurdle (' + dynRiskProf.mode + ').';
               }
             }
 
             const minIntradayRr = Number(getSetting_('MIN_INTRADAY_RR', CFG.MIN_INTRADAY_RR || 1.4));
             if (riskPerShare > 0 && rr >= minIntradayRr) {
-              const intradayCapital = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
-              const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 1.5));
               const leverage = Number(getSetting_('INTRADAY_MARGIN_LEVERAGE', CFG.INTRADAY_MARGIN_LEVERAGE || 5));
-              const baseRiskBudget = Math.round(intradayCapital * (intradayRiskPct / 100)); // ₹300 max risk on ₹20K (1.5%)
-              const confidenceScale = (score >= 92) ? 1.0 : 0.75; // Full ₹300 on A+ (>=92), ₹225 on 85-91
-              const riskBudget = Math.max(150, Math.round(baseRiskBudget * confidenceScale));
-              const maxMarginPerTrade = Math.round(intradayCapital * 0.45); // Max ₹9,000 cash margin/trade (leaves ₹2K buffer inside ₹20K)
+              const regimeRiskScale = (niftyStatus.isBearish || niftyStatus.isChoppy) ? 0.70 : 1.0;
+              const baseDynBudget = dynRiskProf.halted ? Math.round(effIntraCapital * 0.0075) : dynRiskProf.riskBudget;
+              const confidenceScale = (score >= 92) ? 1.0 : 0.80;
+              const riskBudget = Math.max(125, Math.round(baseDynBudget * regimeRiskScale * confidenceScale));
+              const maxMarginPctUse = dynRiskProf.halted ? 0.35 : (dynRiskProf.maxMarginPct || 0.45);
+              const maxMarginPerTrade = Math.round(effIntraCapital * maxMarginPctUse);
               const maxQtyByMargin = Math.max(1, Math.floor((maxMarginPerTrade * leverage) / cmp));
               const rawQtyByRisk = Math.floor(riskBudget / riskPerShare);
               const tradeQty = Math.max(1, Math.min(rawQtyByRisk, maxQtyByMargin));
@@ -3126,11 +3269,13 @@ function getSwingLiveStats_() {
   const swCap = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
   const maxPos = Number(getSetting_('MAX_CONCURRENT_POSITIONS', CFG.MAX_CONCURRENT_POSITIONS || 4));
   const maxRiskCapPct = Number(getSetting_('PORTFOLIO_RISK_CAP_PCT', CFG.PORTFOLIO_RISK_CAP_PCT || 6.0));
-  const maxOpenRisk = Math.round(swCap * (maxRiskCapPct / 100));
+  const monthStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM');
   const stats = {
     capital: swCap,
+    baseCapital: swCap,
+    effectiveCapital: swCap,
     maxPositions: maxPos,
-    maxOpenRisk: maxOpenRisk,
+    maxOpenRisk: Math.round(swCap * (maxRiskCapPct / 100)),
     openSlots: 0,
     openInvested: 0,
     openRisk: 0,
@@ -3142,6 +3287,12 @@ function getSwingLiveStats_() {
     liveGrossProfit: 0,
     liveGrossLoss: 0,
     liveNetPnl: 0,
+    liveRecent10Pnl: 0,
+    winStreak: 0,
+    lossStreak: 0,
+    monthNetPnl: 0,
+    monthWins: 0,
+    monthLosses: 0,
     btClosedCount: 0,
     btWins: 0,
     btLosses: 0,
@@ -3149,12 +3300,15 @@ function getSwingLiveStats_() {
     btGrossLoss: 0,
     btNetPnl: 0
   };
+  const liveClosedPnls = [];
 
   try {
     const histSh = sheet_('TRADE_HISTORY');
     if (histSh && histSh.getLastRow() > 1) {
-      const hRows = histSh.getRange(2, 1, histSh.getLastRow() - 1, HEADERS.TRADE_HISTORY.length).getValues();
-      hRows.forEach(hr => {
+      const range = histSh.getRange(2, 1, histSh.getLastRow() - 1, HEADERS.TRADE_HISTORY.length);
+      const hRows = range.getValues();
+      const hDisp = range.getDisplayValues();
+      hRows.forEach((hr, idx) => {
         const st = String(hr[15] || '').trim().toUpperCase();
         if (st === 'VOID' || st.indexOf('CANCEL') >= 0) return;
         const sym = String(hr[2] || '').trim().toUpperCase();
@@ -3175,8 +3329,24 @@ function getSwingLiveStats_() {
         } else if (st.indexOf('CLOSED') >= 0) {
           stats.liveClosedCount++;
           stats.liveNetPnl += pnl;
-          if (pnl > 0) { stats.liveGrossProfit += pnl; stats.liveWins++; }
-          else if (pnl < 0) { stats.liveGrossLoss += pnl; stats.liveLosses++; }
+          liveClosedPnls.push(pnl);
+          if (pnl > 0) {
+            stats.liveGrossProfit += pnl;
+            stats.liveWins++;
+            stats.winStreak++;
+            stats.lossStreak = 0;
+          } else if (pnl < 0) {
+            stats.liveGrossLoss += pnl;
+            stats.liveLosses++;
+            stats.lossStreak++;
+            stats.winStreak = 0;
+          }
+          const outDt = parseSheetDateYMD_(hr[16], (hDisp[idx] || [])[16]) || parseSheetDateYMD_(hr[1], (hDisp[idx] || [])[1]);
+          if (outDt && outDt.slice(0, 7) === monthStr) {
+            stats.monthNetPnl += pnl;
+            if (pnl > 0) stats.monthWins++;
+            else if (pnl < 0) stats.monthLosses++;
+          }
         }
       });
     }
@@ -3201,15 +3371,79 @@ function getSwingLiveStats_() {
     }
   } catch(e) {}
 
+  stats.liveNetPnl = Math.round(stats.liveNetPnl);
+  stats.monthNetPnl = Math.round(stats.monthNetPnl);
+  stats.liveRecent10Pnl = Math.round(liveClosedPnls.slice(-10).reduce((a, b) => a + b, 0));
+  stats.effectiveCapital = Math.max(Math.round(swCap * 0.50), swCap + stats.liveNetPnl);
+  stats.maxOpenRisk = Math.round(stats.effectiveCapital * (maxRiskCapPct / 100));
   stats.openInvested = Math.round(stats.openInvested);
-  stats.freeCash = Math.max(0, stats.capital - stats.openInvested);
-  stats.investedPct = stats.capital > 0 ? round_((stats.openInvested / stats.capital) * 100, 1) : 0;
+  stats.freeCash = Math.max(0, stats.effectiveCapital - stats.openInvested);
+  stats.investedPct = stats.effectiveCapital > 0 ? round_((stats.openInvested / stats.effectiveCapital) * 100, 1) : 0;
   return stats;
 }
 
-function renderSwingKpiRow_(sh) {
+/**
+ * Dynamic Swing Equity Compounding & Risk Scaling Profiler:
+ * - Compounds effective Swing capital UP on realized profits & scales DOWN on realized losses (50% floor).
+ * - Scales risk & allocation DOWN (0.60x risk, 20% cap, minScore 78) in drawdown;
+ *   scales UP (1.15x–1.35x risk, up to 28% cap) in profit/winning streaks, modulated by Market Regime.
+ */
+function computeDynamicSwingRiskProfile_(st, benchInfo) {
+  const s = st || getSwingLiveStats_();
+  const baseCap = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
+  const effCap = Number(s.effectiveCapital) || Math.max(Math.round(baseCap * 0.50), baseCap + (Number(s.liveNetPnl) || 0));
+  const baseRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
+  const baseAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 25.0));
+  const maxRiskCapPct = Number(getSetting_('PORTFOLIO_RISK_CAP_PCT', CFG.PORTFOLIO_RISK_CAP_PCT || 6.0));
+  const regimeScale = (benchInfo && benchInfo.positionScale) ? benchInfo.positionScale : 1.0;
+
+  const netPnl = Number(s.liveNetPnl) || 0;
+  const recent10 = Number(s.liveRecent10Pnl) || 0;
+  const winStreak = Number(s.winStreak) || 0;
+  const lossStreak = Number(s.lossStreak) || 0;
+
+  let riskMult = 1.0;
+  let allocPct = baseAllocPct;
+  let minScore = 72;
+  let mode = '⚖️ STANDARD (1.0x)';
+
+  if (netPnl < 0 || recent10 < 0 || lossStreak >= 2) {
+    riskMult = 0.60;
+    allocPct = Math.min(baseAllocPct, 20.0);
+    minScore = 78;
+    mode = '🛡️ LOSS SHIELD (0.60x)';
+  } else if (netPnl >= Math.round(baseCap * 0.15) && recent10 > 0 && winStreak >= 2) {
+    riskMult = 1.35;
+    allocPct = Math.min(30.0, baseAllocPct + 3.0);
+    mode = '🚀 PROFIT EXPANSION (1.35x)';
+  } else if (netPnl > 0 && recent10 > 0 && winStreak >= 1) {
+    riskMult = 1.15;
+    allocPct = baseAllocPct;
+    mode = '🔥 WIN-STREAK BOOST (1.15x)';
+  }
+
+  const effectiveRiskPct = round_(baseRiskPct * riskMult * regimeScale, 2);
+  const riskBudget = Math.max(300, Math.round(effCap * (effectiveRiskPct / 100)));
+  const maxStockCapital = Math.round(effCap * (allocPct / 100));
+  const maxTotalSwingRisk = Math.round(effCap * (maxRiskCapPct / 100) * Math.min(1.25, riskMult));
+
+  return {
+    mode: mode,
+    multiplier: riskMult,
+    effectiveCapital: effCap,
+    effectiveRiskPct: effectiveRiskPct,
+    allocPct: allocPct,
+    riskBudget: riskBudget,
+    maxStockCapital: maxStockCapital,
+    maxTotalSwingRisk: maxTotalSwingRisk,
+    minScore: minScore
+  };
+}
+
+function renderSwingKpiRow_(sh, benchInfo) {
   if (!sh) return null;
   const st = getSwingLiveStats_();
+  const swProf = computeDynamicSwingRiskProfile_(st, benchInfo);
   try {
     sh.getRange('A3:X3').breakApart();
   } catch(e) {}
@@ -3222,7 +3456,7 @@ function renderSwingKpiRow_(sh) {
     .setVerticalAlignment('middle');
 
   sh.getRange('C3:E3').merge()
-    .setValue('Invested: ₹' + st.openInvested.toLocaleString('en-IN') + ' / ₹' + st.capital.toLocaleString('en-IN') + ' (' + st.investedPct + '%) | Free Cash: ₹' + st.freeCash.toLocaleString('en-IN') + ' | ' + st.openSlots + '/' + st.maxPositions + ' Slots')
+    .setValue('Invested: ₹' + st.openInvested.toLocaleString('en-IN') + ' / Eff.Cap ₹' + st.effectiveCapital.toLocaleString('en-IN') + ' (' + st.investedPct + '%) | Free: ₹' + st.freeCash.toLocaleString('en-IN') + ' | ' + st.openSlots + '/' + st.maxPositions + ' Slots')
     .setFontWeight('bold')
     .setBackground('#E8F5E9')
     .setFontColor(st.freeCash > 0 ? '#1B5E20' : '#E65100')
@@ -3231,7 +3465,7 @@ function renderSwingKpiRow_(sh) {
   const mtmBg = st.openMtmPnl > 0 ? '#D4EDDA' : (st.openMtmPnl < 0 ? '#FADBD8' : '#E3F2FD');
   const mtmFg = st.openMtmPnl > 0 ? '#155724' : (st.openMtmPnl < 0 ? '#78281F' : '#0D47A1');
   sh.getRange('F3:J3').merge()
-    .setValue((st.openSlots > 0 ? ('📊 Live Status: ' + st.openSlots + ' Open (MTM ' + fmtSignedInr_(st.openMtmPnl) + ') | Open Risk: ₹' + st.openRisk.toLocaleString('en-IN') + '/₹' + st.maxOpenRisk.toLocaleString('en-IN')) : '📊 Live Status: 0 Open Positions (100% Cash Ready ₹' + st.capital.toLocaleString('en-IN') + ')'))
+    .setValue((st.openSlots > 0 ? ('📊 Live Status: ' + st.openSlots + ' Open (MTM ' + fmtSignedInr_(st.openMtmPnl) + ') | Open Risk: ₹' + st.openRisk.toLocaleString('en-IN') + '/₹' + st.maxOpenRisk.toLocaleString('en-IN')) : '📊 Live Status: 0 Open Positions (Cash Ready ₹' + st.effectiveCapital.toLocaleString('en-IN') + ' | ' + swProf.mode + ')'))
     .setFontWeight('bold')
     .setBackground(mtmBg)
     .setFontColor(mtmFg)
@@ -3246,10 +3480,12 @@ function renderSwingKpiRow_(sh) {
   const cNet = useLive ? st.liveNetPnl : st.btNetPnl;
   const wr = cCount > 0 ? round_((cWins / cCount) * 100, 1) : 0;
   const labelPrefix = useLive ? '🏆 SWING REALIZED P&L: ' : '🧪 SWING BACKTEST P&L: ';
+  const mtdNote = useLive ? (' | MTD: ' + fmtSignedInr_(st.monthNetPnl)) : '';
+  const modeTag = ' | ' + swProf.mode + ' ₹' + swProf.riskBudget + '/tr';
   const activeHoldingsTxt = st.openNames.length ? ('  ||  Active: ' + st.openNames.slice(0, 4).join(', ')) : '';
 
   sh.getRange('K3:X3').merge()
-    .setValue(labelPrefix + 'Net ' + fmtSignedInr_(cNet) + ' (Profit: ' + fmtSignedInr_(cProf) + ' | Loss: ' + fmtSignedInr_(cLoss) + ' | ' + cWins + 'W/' + cLosses + 'L = ' + wr + '% WR)' + activeHoldingsTxt)
+    .setValue(labelPrefix + 'Net ' + fmtSignedInr_(cNet) + ' (Profit: ' + fmtSignedInr_(cProf) + ' | Loss: ' + fmtSignedInr_(cLoss) + ' | ' + cWins + 'W/' + cLosses + 'L = ' + wr + '% WR' + mtdNote + ')' + modeTag + activeHoldingsTxt)
     .setFontWeight('bold')
     .setBackground(cNet > 0 ? '#D4EDDA' : (cNet < 0 ? '#FADBD8' : '#F5F5F5'))
     .setFontColor(cNet > 0 ? '#155724' : (cNet < 0 ? '#78281F' : '#37474F'))
@@ -3880,15 +4116,14 @@ function finalizeDailyScan_() {
     }
   });
 
-  const swingCapital = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
-  const baseRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
-  const maxAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 25.0));
+  const swingLiveSt = getSwingLiveStats_();
+  const dynSwingProf = computeDynamicSwingRiskProfile_(swingLiveSt, benchInfo);
+  const swingCapital = dynSwingProf.effectiveCapital;
   const maxConcurrentPos = Number(getSetting_('MAX_CONCURRENT_POSITIONS', CFG.MAX_CONCURRENT_POSITIONS || 4));
-  const maxPortfolioRiskCapPct = Number(getSetting_('PORTFOLIO_RISK_CAP_PCT', CFG.PORTFOLIO_RISK_CAP_PCT || 6.0));
-  const effectiveRiskPct = baseRiskPct * (benchInfo.positionScale || 1.0);
-  const riskBudget = Math.round(swingCapital * (effectiveRiskPct / 100)); // ₹750 max risk per trade on ₹50K
-  const maxStockCapital = Math.round(swingCapital * (maxAllocPct / 100)); // ₹12,500 max cash allocation per trade on ₹50K
-  const maxTotalSwingRisk = Math.round(swingCapital * (maxPortfolioRiskCapPct / 100)); // ₹3,000 max open portfolio risk
+  const riskBudget = dynSwingProf.riskBudget;
+  const maxStockCapital = dynSwingProf.maxStockCapital;
+  const maxTotalSwingRisk = dynSwingProf.maxTotalSwingRisk;
+  const minSwingScoreEff = isBearRegime ? minScoreTheme : Math.max(72, dynSwingProf.minScore);
   const dateStr = Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd');
 
   const rows = uniqueCandidates.map((x, i) => {
@@ -3943,7 +4178,7 @@ function finalizeDailyScan_() {
       maxBuyPrice = round_(entry + Math.max(maxChaseBuffer, 0.5), 2);
 
       const isBullishRsi = rsiVal >= 45 && rsiVal <= 71;
-      const isSolidScore = scoreVal >= (isBearRegime ? minScoreTheme : 72);
+      const isSolidScore = scoreVal >= minSwingScoreEff;
       const isChargeEfficient = (tradeQty >= 2) && (tradeRiskAmt >= 200);
       const isEarningsRisk = Boolean(earningsMap[x.symbol]);
 
@@ -4125,10 +4360,8 @@ function writeDashboard_(dailyRows, topSectors, benchInfo) {
   setupDashboardLayout_();
 
   benchInfo = benchInfo || getBenchmarkAnalysis_();
-  const swingCapital = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
-  const baseRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
-  const effectiveRiskPct = round_(baseRiskPct * (benchInfo.positionScale || 1.0), 2);
-  const riskAmount = Math.round(swingCapital * (effectiveRiskPct / 100));
+  const swLive = getSwingLiveStats_();
+  const swProf = computeDynamicSwingRiskProfile_(swLive, benchInfo);
 
   sh.getRange('B2').setValue(new Date()).setNumberFormat('yyyy-MM-dd HH:mm:ss');
   const regimeCell = sh.getRange('D2');
@@ -4142,7 +4375,8 @@ function writeDashboard_(dailyRows, topSectors, benchInfo) {
   }
 
   sh.getRange('F2').setValue('₹' + benchInfo.close + ' (200 SMA: ₹' + benchInfo.sma200 + ')');
-  sh.getRange('H2').setValue('₹' + swingCapital.toLocaleString('en-IN') + ' (' + effectiveRiskPct + '% = ₹' + riskAmount.toLocaleString('en-IN') + ')');
+  sh.getRange('H2').setValue('₹' + swProf.effectiveCapital.toLocaleString('en-IN') + ' (' + swProf.effectiveRiskPct + '% = ₹' + swProf.riskBudget.toLocaleString('en-IN') + ' | ' + swProf.mode + ')');
+  renderSwingKpiRow_(sh, benchInfo);
 
   if (!dailyRows || !dailyRows.length) {
     sh.getRange('A5:X5').merge()
@@ -5790,14 +6024,12 @@ function logIntradaySetupsToBacktest_(candidates) {
       } catch(e) {}
     });
 
-    // Dedicated ₹20,000 Intraday Money Management & Circuit Breaker:
-    // Max 3 elite trades/day | Max 2 losses/day | Hard daily max loss ₹550 (2.75% of ₹20K) | Live Free Margin Check
-    const intradayCapital = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
-    const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 1.5));
-    const configuredDailyCap = Number(getSetting_('INTRADAY_DAILY_MAX_LOSS', CFG.INTRADAY_DAILY_MAX_LOSS || 550));
-    const dailyMaxLossLimit = -Math.max(200, Math.min(configuredDailyCap, Math.round(intradayCapital * (intradayRiskPct / 100) * 2)));
-    if (lossesToday >= 2 || netPnlToday <= dailyMaxLossLimit || todayCount >= 3) {
-      log_('INFO', 'logIntradaySetupsToBacktest_', '₹20K Money Management Guard active (Trades: ' + todayCount + '/3, Losses: ' + lossesToday + '/2, Net P&L: ₹' + netPnlToday + '). No new trades.');
+    // Dynamic Anti-Martingale Equity-Curve Money Management & Daily Profit Lock:
+    const dynStats = getIntradayLiveStats_();
+    const dynProf = computeDynamicIntradayRiskProfile_(dynStats);
+    const intradayCapital = dynProf.effectiveCapital || Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
+    if (dynProf.halted || lossesToday >= 2 || todayCount >= 3) {
+      log_('INFO', 'logIntradaySetupsToBacktest_', dynProf.mode + ' active (' + dynProf.reason + ' | Trades: ' + todayCount + '/3, Net P&L: ₹' + netPnlToday + '). No new trades.');
       return approvedForSession;
     }
 
@@ -5816,11 +6048,11 @@ function logIntradaySetupsToBacktest_(candidates) {
       if (sigStr.indexOf('AVOID') >= 0 || sigStr.indexOf('TRAP') >= 0 || sigStr.indexOf('WATCH') >= 0) return;
       const isMidChop = advStr.indexOf('[MID-DAY CHOP]') >= 0;
       const numVol = parseFloat(String(c.volRatio || '0').replace(/[^0-9.]/g, '')) || 0;
-      // Ensure ONLY top-tier, brokerage-efficient setups enter ₹20K budget (Target 1 >= ₹280, Risk >= ₹180)
+      // Ensure ONLY top-tier, brokerage-efficient setups enter effective Intraday budget
       if (Number(c.cmp) < 80 || Number(c.cmp) > 2500 || Number(c.rr) < 1.4 || Number(c.tradeQty) < 2) return;
-      if (Number(c.maxRisk) < 180) return;
+      if (Number(c.maxRisk) < 120) return;
       if (isMidChop && (Number(c.score) < 90 || numVol < 2.50)) return;
-      if (numVol < 1.85 || Number(c.score) < 85) return;
+      if (numVol < 1.85 || Number(c.score) < (dynProf.minScore || 85)) return;
 
       const reqMargin = Number(c.investedMargin) || Math.round((Number(c.cmp) * Number(c.tradeQty)) / leverage);
       if (openMarginUsed + reqMargin > intradayCapital) {
@@ -6956,7 +7188,11 @@ function runRealIntradayBacktest() {
   const intradayCapital = Number(getSetting_('INTRADAY_CAPITAL', CFG.INTRADAY_CAPITAL || 20000));
   const intradayRiskPct = Number(getSetting_('INTRADAY_RISK_PCT', CFG.INTRADAY_RISK_PCT || 1.5));
   const leverage = Number(getSetting_('INTRADAY_MARGIN_LEVERAGE', CFG.INTRADAY_MARGIN_LEVERAGE || 5));
-  const riskBudget = Math.round(intradayCapital * (intradayRiskPct / 100)); // ₹300 max risk on ₹20K (1.5%)
+  let simAllNetPnl = 0;
+  let simWinStreak = 0;
+  let simLossStreak = 0;
+  const simRecentPnls = [];
+  const simDayMap = {};
   const newBacktestRows = [];
   let seqId = sh.getLastRow();
 
@@ -7103,13 +7339,29 @@ function runRealIntradayBacktest() {
 
             if (volRatio >= 2.0) score += 10; else score += 6;
             score = Math.min(100, score);
-            if (score < 85) continue;
+            const daySt = simDayMap[sessDate] || { trades: 0, wins: 0, losses: 0, netPnl: 0, closedProfit: 0 };
+            const simRec10 = simRecentPnls.slice(-10).reduce((a, b) => a + b, 0);
+            const dynProf = computeDynamicIntradayRiskProfile_({
+              effectiveCapital: Math.max(Math.round(intradayCapital * 0.50), intradayCapital + simAllNetPnl),
+              todayTrades: daySt.trades,
+              todayWins: daySt.wins,
+              todayLosses: daySt.losses,
+              todayClosedProfit: daySt.closedProfit,
+              todayNetPnl: daySt.netPnl,
+              allNetPnl: simAllNetPnl,
+              recent10Pnl: simRec10,
+              winStreak: simWinStreak,
+              lossStreak: simLossStreak
+            });
+            if (dynProf.halted) continue;
+            if (score < (dynProf.minScore || 85)) continue;
             if (isMidChop && (score < 90 || volRatio < 2.50 || Math.abs(dayChgPct) < 0.8)) continue;
-            const confScale = score >= 92 ? 1.0 : 0.75;
-            const effRiskBudget = Math.max(150, Math.round(riskBudget * confScale));
-            const maxQtyByExp = Math.max(1, Math.floor((intradayCapital * 0.45 * leverage) / entry));
+            const confScale = score >= 92 ? 1.0 : 0.80;
+            const regScale = isNiftyBull ? 1.0 : 0.70;
+            const effRiskBudget = Math.max(125, Math.round(dynProf.riskBudget * confScale * regScale));
+            const maxQtyByExp = Math.max(1, Math.floor((dynProf.effectiveCapital * dynProf.maxMarginPct * leverage) / entry));
             const qty = Math.max(1, Math.min(Math.floor(effRiskBudget / riskPerShare), maxQtyByExp));
-            if (qty < 2 || Math.round(qty * riskPerShare) < 180) continue;
+            if (qty < 2 || Math.round(qty * riskPerShare) < 120) continue;
             const t1 = side === 'BUY' ? round_(entry + 1.4 * riskPerShare, 2) : round_(entry - 1.4 * riskPerShare, 2);
             const t2 = side === 'BUY' ? round_(entry + 2.2 * riskPerShare, 2) : round_(entry - 2.2 * riskPerShare, 2);
 
@@ -7155,6 +7407,16 @@ function runRealIntradayBacktest() {
                 break;
               }
             }
+
+            simAllNetPnl += realizedPnl;
+            simRecentPnls.push(realizedPnl);
+            if (realizedPnl > 0) { simWinStreak++; simLossStreak = 0; }
+            else if (realizedPnl < 0) { simLossStreak++; simWinStreak = 0; }
+            if (!simDayMap[sessDate]) simDayMap[sessDate] = { trades: 0, wins: 0, losses: 0, netPnl: 0, closedProfit: 0 };
+            simDayMap[sessDate].trades++;
+            simDayMap[sessDate].netPnl += realizedPnl;
+            if (realizedPnl > 0) { simDayMap[sessDate].wins++; simDayMap[sessDate].closedProfit += realizedPnl; }
+            else if (realizedPnl < 0) simDayMap[sessDate].losses++;
 
             existingKeys.add(sessDate + '_' + x.symbol);
             seqId++;
@@ -7267,9 +7529,11 @@ function runRealSwingBacktest() {
   const swingCapital = Number(getSetting_('SWING_CAPITAL', CFG.SWING_CAPITAL || 50000));
   const swingRiskPct = Number(getSetting_('RISK_PER_TRADE_PCT', CFG.RISK_PER_TRADE_PCT || 1.5));
   const swingMaxAllocPct = Number(getSetting_('MAX_ALLOCATION_PCT', CFG.MAX_ALLOCATION_PCT || 25.0));
-  const riskBudget = Math.round(swingCapital * (swingRiskPct / 100)); // ₹750 max risk on ₹50K
-  const maxStockCap = Math.round(swingCapital * (swingMaxAllocPct / 100)); // ₹12,500 max cash per stock
   const maxSwingPrice = Number(getSetting_('MAX_SWING_PRICE', CFG.MAX_SWING_PRICE || 2500));
+  let simSwingNetPnl = 0;
+  let simSwWinStreak = 0;
+  let simSwLossStreak = 0;
+  const simSwRecentPnls = [];
 
   const batchSize = 15;
   for (let b = 0; b < testPool.length; b += batchSize) {
@@ -7372,10 +7636,19 @@ function runRealSwingBacktest() {
           if (rs21 < 0) continue;
 
           const sc = stockScore_({ close: closeNow, ema21, ema44, rsi: rsi14, volumeRatio: volRatio, avgTurnover, relStrength21: rs21, ret21, ret5, setupBonus: bonus });
-          if (sc < 74) continue;
+          const simEffCap = Math.max(Math.round(swingCapital * 0.50), swingCapital + simSwingNetPnl);
+          const simRec10 = simSwRecentPnls.slice(-10).reduce((a, b) => a + b, 0);
+          const swProf = computeDynamicSwingRiskProfile_({
+            effectiveCapital: simEffCap,
+            liveNetPnl: simSwingNetPnl,
+            liveRecent10Pnl: simRec10,
+            winStreak: simSwWinStreak,
+            lossStreak: simSwLossStreak
+          });
+          if (sc < Math.max(74, swProf.minScore)) continue;
           if (existingKeys.has(bar.dateStr + '_' + x.symbol)) continue;
 
-          const qty = Math.min(Math.floor(riskBudget / riskPerShare), Math.floor(maxStockCap / closeNow));
+          const qty = Math.min(Math.floor(swProf.riskBudget / riskPerShare), Math.floor(swProf.maxStockCapital / closeNow));
           if (qty < 2 || Math.round(qty * riskPerShare) < 200) continue;
           let curSl = slCapped, beActive = false, outcomeType = 'TIME EXIT (15D)', exitPrice = bars[di + 15].c, outcomeDate = bars[di + 15].dateStr, holdDays = 15, realizedR = 0, realizedPnl = 0, result = 'BREAKEVEN';
 
@@ -7418,6 +7691,11 @@ function runRealSwingBacktest() {
               lastExitIdx = di + f;
             }
           }
+
+          simSwingNetPnl += realizedPnl;
+          simSwRecentPnls.push(realizedPnl);
+          if (realizedPnl > 0) { simSwWinStreak++; simSwLossStreak = 0; }
+          else if (realizedPnl < 0) { simSwLossStreak++; simSwWinStreak = 0; }
 
           existingKeys.add(bar.dateStr + '_' + x.symbol);
           seqId++;
